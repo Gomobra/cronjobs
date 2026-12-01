@@ -41,6 +41,10 @@ export const CameraRig: React.FC<{ shot: Shot | null }> = ({ shot }) => {
     pos.y += Math.cos(t * 5) * 0.04;
   }
 
+  // continuous micro-motion to avoid frozen frames
+  pos.x += Math.sin(t * 9) * 0.06;
+  pos.y += Math.cos(t * 7) * 0.05;
+  pos.z += Math.sin(t * 5) * 0.04;
   camera.position.copy(pos);
   if (type === 'top-down') camera.lookAt(0, 0, 0);
   else camera.lookAt(look);

@@ -6,7 +6,7 @@ const root = path.resolve(process.cwd());
 const video = process.argv[2] || path.join(root, 'out', 'video.mp4');
 if (!fs.existsSync(video)) { console.error('Video tidak ditemukan:', video); process.exit(1); }
 
-const r = spawnSync('ffmpeg', ['-i', video, '-vf', 'freezedetect=n=0.003:d=1.5', '-f', 'null', '-'], { encoding: 'utf8' });
+const r = spawnSync('ffmpeg', ['-i', video, '-vf', 'freezedetect=n=0.001:d=1.5', '-f', 'null', '-'], { encoding: 'utf8' });
 const stderr = (r.stderr || '').toString();
 const durations = [];
 const re = /freeze_duration:\s*([\d.]+)/g;

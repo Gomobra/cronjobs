@@ -33,23 +33,24 @@ export const Environment3D: React.FC<{ setIndex: number }> = ({ setIndex }) => {
         );
       })}
       {/* particles */}
-      {[...Array(40)].map((_, i) => {
+      {[...Array(80)].map((_, i) => {
         const x = ((i * 17) % 20) - 10;
-        const y = (i * 7) % 6 + 1;
+        const y = (i * 7) % 8 + 0.5;
         const z = ((i * 13) % 20) - 10;
-        const drift = (t * 0.5 + i * 0.1) % 6;
+        const drift = (t * 1.2 + i * 0.2) % 8;
         return (
-          <mesh key={`p${i}`} position={[x, y + Math.sin(t + i) * 0.3, z - drift]}>
-            <sphereGeometry args={[0.05, 6, 6]} />
-            <meshBasicMaterial color={bg.accent || theme.colors.lamp} transparent opacity={0.4} />
+          <mesh key={`p${i}`} position={[x + Math.sin(t + i) * 0.2, y + Math.cos(t * 1.3 + i) * 0.4, z - drift]}>
+            <sphereGeometry args={[0.08, 6, 6]} />
+            <meshBasicMaterial color={bg.accent || theme.colors.lamp} transparent opacity={0.5} />
           </mesh>
         );
       })}
       {/* blinking lamp */}
-      <mesh position={[0, 6, -5]}>
+      <mesh position={[Math.sin(t) * 2, 6, -5 + Math.cos(t) * 2]}>
         <sphereGeometry args={[0.3, 8, 8]} />
         <meshBasicMaterial color={theme.colors.lamp} />
       </mesh>
+      <pointLight position={[Math.sin(t * 0.7) * 4, 5, Math.cos(t * 0.7) * 4]} intensity={1.5} color={bg.accent || theme.colors.lamp} />
     </>
   );
 };
