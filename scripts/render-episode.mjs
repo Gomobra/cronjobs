@@ -66,14 +66,16 @@ for (let i = 0; i < lines.length; i++) {
 
   // edge-tts primary, fallback piper
   let ok = false;
-  try {
-    execSync(
-      `edge-tts --voice ${voice} --pitch "${pitch}" --rate "${rate}" -t ${JSON.stringify(text)} --write-media ${JSON.stringify(outFile)} --no-progress`,
-      { stdio: 'pipe' }
-    );
-    ok = fs.existsSync(outFile);
-  } catch (e) {
-    ok = false;
+  for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+    try {
+      execSync(
+        `edge-tts --voice ${voice} --pitch "${pitch}" --rate "${rate}" -t ${JSON.stringify(text)} --write-media ${JSON.stringify(outFile)} --no-progress`,
+        { stdio: 'pipe' }
+      );
+      ok = fs.existsSync(outFile);
+    } catch (e) {
+      ok = false;
+    }
   }
   if (!ok) {
     // fallback piper
