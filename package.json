@@ -6,6 +6,9 @@
     "lint:theme": "node scripts/lint-theme.mjs",
     "lint:layout": "node scripts/lint-layout.mjs",
     "lint:variety": "node scripts/lint-variety.mjs",
+    "lint:motion": "node scripts/lint-motion.mjs",
+    "lint:cuts": "node scripts/lint-cuts.mjs",
+    "lint:frames": "node scripts/lint-frames.mjs",
     "ideas": "node scripts/ideas.mjs",
     "ideas:md": "node scripts/gen-ideas-md.mjs",
     "render:episode": "node scripts/render-episode.mjs"
@@ -15,10 +18,12 @@
     "@remotion/google-fonts": "^4.0.0",
     "@remotion/layout-utils": "^4.0.0",
     "@remotion/media-utils": "^4.0.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "remotion": "^4.0.0",
     "zod": "^3.23.8",
-    "canvas": "^3.2.0"
+    "canvas": "^3.2.0",
+    "@remotion/three": "^4.0.0",
+    "three": "^0.187.0"
   }
 }

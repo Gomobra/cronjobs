@@ -8,7 +8,7 @@ export type Episode = {
   id: string;
   idea_id: string;
   title: string;
-  layout: 'chat' | 'dialog' | 'kartu-fakta' | 'hitung-mundur';
+  layout: 'chat' | 'dialog' | 'kartu-fakta' | 'hitung-mundur' | 'cinematic3d' | 'chat3d';
   accent: string;
   background: number;
   lines: Line[];

@@ -4,21 +4,28 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'ID episode (nama file di video/episodes/<id>.json)'
+        description: 'ID episode'
         required: true
         type: string
+      mode:
+        description: 'draft atau final'
+        required: false
+        default: 'final'
+        type: choice
+        options: [draft, final]
   # schedule:
   #   - cron: '0 9 * * *'
 
 jobs:
-  render:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      total_frames: ${{ steps.props.outputs.total_frames }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -27,14 +34,111 @@ jobs:
       - name: Install Python deps
         run: pip install edge-tts
       - name: Install Node deps
-        run: npm ci
-      - name: Render episode
+        run: npm install --legacy-peer-deps
+      - name: Render episode (TTS + props)
         env:
           EPISODE_ID: ${{ inputs.episode_id }}
         run: npm run render:episode -- $EPISODE_ID
-      - name: Render video
-        run: npx remotion render video/src/index.ts Episode out/video.mp4 --props=out/props.json
-      - name: Upload artifact
+      - name: Measure 3s render
+        if: ${{ inputs.mode == 'final' }}
+        run: |
+          START=$(date +%s%N)
+          npx remotion render video/src/index.ts Episode out/perf-sample.mp4 --props=out/props.json --gl=swangle --frames=0-89 --muted || true
+          END=$(date +%s%N)
+          ELAPSED_MS=$(( (END - START) / 1000000 ))
+          python3 -c "print('3s render: ${ELAPSED_MS} ms total, ' + str(round(${ELAPSED_MS}/90.0,2)) + ' ms/frame (90 frames)')" > out/perf.txt
+          cat out/perf.txt
+      - name: Render draft
+        if: ${{ inputs.mode == 'draft' }}
+        run: npx remotion render video/src/index.ts Episode out/draft.mp4 --props=out/props.json --gl=swangle --scale=0.5 --frames=0-449
+      - name: Expose total frames
+        id: props
+        run: echo "total_frames=$(node -e "console.log(Math.round(require('./out/props.json').totalDurationSec*30))")" >> $GITHUB_OUTPUT
+      - name: Upload prepare artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepare-${{ inputs.episode_id }}
+          path: |
+            out/props.json
+            out/meta.txt
+            out/audio-full.mp3
+            out/perf.txt
+            out/draft.mp4
+
+  render-chunks:
+    if: ${{ inputs.mode == 'final' }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Node deps
+        run: npm install --legacy-peer-deps
+      - name: Download prepare artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: prepare-${{ inputs.episode_id }}
+          path: out
+      - name: Render chunk
+        run: |
+          TOTAL=${{ needs.prepare.outputs.total_frames }}
+          CHUNKS=4
+          PER=$(( (TOTAL + CHUNKS - 1) / CHUNKS ))
+          START=$(( ${{ matrix.chunk }} * PER ))
+          END=$(( START + PER - 1 ))
+          if [ $END -ge $TOTAL ]; then END=$(( TOTAL - 1 )); fi
+          echo "Rendering frames $START-$END"
+          npx remotion render video/src/index.ts Episode out/chunk-${{ matrix.chunk }}.mp4 --props=out/props.json --gl=swangle --muted --frames=$START-$END
+      - name: Upload chunk
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ inputs.episode_id }}-${{ matrix.chunk }}
+          path: out/chunk-${{ matrix.chunk }}.mp4
+
+  assemble:
+    if: ${{ inputs.mode == 'final' }}
+    needs: [prepare, render-chunks]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Download prepare artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: prepare-${{ inputs.episode_id }}
+          path: out
+      - name: Download chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-${{ inputs.episode_id }}-*
+          path: out/chunks
+          merge-multiple: true
+      - name: Concatenate video
+        run: |
+          cd out/chunks
+          ls chunk-*.mp4 | sort -V > list.txt
+          sed -i "s/^/file '/; s/$/'/" list.txt
+          ffmpeg -y -f concat -safe 0 -i list.txt -c copy ../video-silent.mp4
+      - name: Mux audio
+        run: |
+          ffmpeg -y -i out/video-silent.mp4 -i out/audio-full.mp3 -c:v copy -c:a aac -shortest out/video.mp4
+      - name: Run lints
+        run: |
+          npm install --legacy-peer-deps
+          npm run lint:theme
+          node scripts/lint-layout.mjs
+          node scripts/lint-variety.mjs ${{ inputs.episode_id }}
+          node scripts/lint-motion.mjs out/video.mp4
+          node scripts/lint-cuts.mjs out/video.mp4
+          node scripts/lint-frames.mjs out/video.mp4
+      - name: Upload final
         uses: actions/upload-artifact@v4
         with:
           name: video-${{ inputs.episode_id }}
@@ -42,4 +146,4 @@ jobs:
             out/video.mp4
             out/meta.txt
             out/props.json
-            out/previews/**
+            out/perf.txt

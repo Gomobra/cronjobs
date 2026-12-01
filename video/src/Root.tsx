@@ -5,13 +5,15 @@ import { ChatLayout } from './layouts/Chat';
 import { DialogLayout } from './layouts/Dialog';
 import { KartuFaktaLayout } from './layouts/KartuFakta';
 import { HitungMundurLayout } from './layouts/HitungMundur';
+import { Cinematic3DLayout } from './layouts/Cinematic3D';
+import { Chat3DLayout } from './layouts/Chat3D';
 import type { Episode, TimelineEntry } from './types';
 
 const episodeSchema = z.object({
   id: z.string(),
   idea_id: z.string().optional(),
   title: z.string(),
-  layout: z.enum(['chat', 'dialog', 'kartu-fakta', 'hitung-mundur']),
+  layout: z.enum(['chat', 'dialog', 'kartu-fakta', 'hitung-mundur', 'cinematic3d', 'chat3d']),
   accent: z.string(),
   background: z.number(),
   lines: z.array(z.object({ speaker: z.string(), text: z.string(), pose: z.string().optional() })),
@@ -66,6 +68,10 @@ const LayoutRouter: React.FC<{ episode: Episode; timeline: TimelineEntry[]; tota
         return <KartuFaktaLayout {...props} />;
       case 'hitung-mundur':
         return <HitungMundurLayout {...props} />;
+      case 'cinematic3d':
+        return <Cinematic3DLayout {...props} />;
+      case 'chat3d':
+        return <Chat3DLayout {...props} />;
       default:
         return <ChatLayout {...props} />;
     }

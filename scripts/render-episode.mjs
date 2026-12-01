@@ -160,6 +160,23 @@ try {
   console.warn('Preview render dilewati:', e.message);
 }
 
+// build full audio track
+try {
+  const silencePath = path.join(outDir, 'silence.mp3');
+  execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '0.3', '-q:a', '9', '-acodec', 'libmp3lame', silencePath], { stdio: 'pipe' });
+  const listPath = path.join(outDir, 'audio-concat.txt');
+  const listLines = [];
+  timeline.forEach((_, i) => {
+    listLines.push(`file '${path.join(publicAudioDir, `line-${i}.mp3`)}'`);
+    listLines.push(`file '${silencePath}'`);
+  });
+  for (let i = 0; i < 7; i++) listLines.push(`file '${silencePath}'`);
+  fs.writeFileSync(listPath, listLines.join('\n'));
+  execFileSync('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', path.join(outDir, 'audio-full.mp3')], { stdio: 'pipe' });
+} catch (e) {
+  console.warn('Audio-full build gagal:', (e.stderr || e.message || '').toString().slice(0, 200));
+}
+
 // update idea status
 idea.status = 'dirender';
 fs.writeFileSync(ideasPath, JSON.stringify(ideas, null, 2) + '\n');

@@ -11,6 +11,8 @@ const nunito = loadNunito('normal', {
   subsets: ['latin', 'latin-ext'],
 });
 
+export const FPS = 30;
+
 export const theme = {
   size: {
     width: 1080,
@@ -58,6 +60,12 @@ export const theme = {
     fadeFrames: 12,
     popFrames: 8,
     staggerFrames: 6,
+  },
+  shots: {
+    types: ['wide', 'medium', 'close', 'over-shoulder', 'top-down', 'reaction'],
+    cameraMoves: ['push-in', 'orbit', 'pan', 'handheld'],
+    maxShotDuration: 3,
+    minPer45s: 14,
   },
   backgrounds: [
     {
