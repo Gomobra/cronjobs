@@ -1,0 +1,158 @@
+[
+  {
+    "id": "ide-001",
+    "tema": "hiburan/roleplay",
+    "judul_kerja": "Ketika NPC Sadar Dia NPC",
+    "hook": "Kamu kira kamu main game, tapi NPC-nya lagi ngobrolin kamu.",
+    "format": "chat",
+    "sudut_unik": "Percakapan chat antara dua NPC yang mulai mempertanyakan realitas game mereka.",
+    "ringkasan": "Dua karakter NPC dalam game yang tiba-tiba sadar mereka bukan manusia dan mencoba memahami pemain.",
+    "kesulitan_visual": 2,
+    "butuh_riset": false,
+    "sumber": [],
+    "status": "dipilih",
+    "catatan": ""
+  },
+  {
+    "id": "ide-002",
+    "tema": "edukasi hewan",
+    "judul_kerja": "Kenapa Kucing Mendorong Barang dari Meja",
+    "hook": "Kucingmu bukan jahat, dia cuma sedang melakukan eksperimen fisika.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menjelaskan perilaku kucing lewat sudut pandang insting berburu, bukan kenakalan.",
+    "ringkasan": "Fakta tentang insting berburu kucing dan alasan mereka mendorong benda dari ketinggian.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://www.aspca.org/pet-care/cat-care/common-cat-behavior-issues"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-003",
+    "tema": "edukasi bintang",
+    "judul_kerja": "Bintang yang Sudah Mati Tapi Masih Bersinar",
+    "hook": "Cahaya yang kamu lihat malam ini mungkin berasal dari bintang yang sudah tiada.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menggabungkan konsep waktu tempuh cahaya dengan kematian bintang.",
+    "ringkasan": "Penjelasan sederhana tentang jarak cahaya dan umur bintang.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://science.nasa.gov/universe/stars/"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-004",
+    "tema": "edukasi teknologi",
+    "judul_kerja": "Kenapa WiFi Lambat Saat Hujan",
+    "hook": "Hujan tidak hanya membasahi baju, dia juga memperlambat internetmu.",
+    "format": "hitung-mundur",
+    "sudut_unik": "Menjelaskan gangguan sinyal lewat daftar faktor fisik yang terukur.",
+    "ringkasan": "Daftar alasan teknis kenapa koneksi nirkabel melemah saat hujan lebat.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://www.itu.int/en/ITU-R/Pages/default.aspx"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-005",
+    "tema": "edukasi pengetahuan umum",
+    "judul_kerja": "Kenapa Es Batu Membuat Suara Retak",
+    "hook": "Suara retak di gelasmu bukan sihir, itu fisika yang bisa kamu jelaskan.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menjelaskan fenomena retak es lewat pemuaian termal.",
+    "ringkasan": "Fakta tentang perubahan suhu dan retakan pada es batu.",
+    "kesulitan_visual": 1,
+    "butuh_riset": true,
+    "sumber": [
+      "https://www.britannica.com/science/ice"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-006",
+    "tema": "hiburan/roleplay",
+    "judul_kerja": "Dua AI yang Lupa Mereka AI",
+    "hook": "Dua AI ngobrol santai, lalu salah satu bertanya: kita ini siapa?",
+    "format": "chat",
+    "sudut_unik": "Dialog chat antara dua AI yang mulai ragu tentang identitasnya.",
+    "ringkasan": "Percakapan fiktif dua asisten digital yang mempertanyakan eksistensinya.",
+    "kesulitan_visual": 2,
+    "butuh_riset": false,
+    "sumber": [],
+    "status": "baru",
+    "catatan": "Fiksi"
+  },
+  {
+    "id": "ide-007",
+    "tema": "edukasi hewan",
+    "judul_kerja": "Gurita Punya Tiga Jantung",
+    "hook": "Satu jantung untuk tubuh, dua untuk insang, dan semuanya berhenti saat dia berenang.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menyajikan anatomi gurita dengan visualisasi jantung yang sederhana.",
+    "ringkasan": "Fakta unik tentang sistem peredaran darah gurita.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://ocean.si.edu/ocean-life/invertebrates/octopus"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-008",
+    "tema": "edukasi bintang",
+    "judul_kerja": "Lubang Hitam Tidak Hitam",
+    "hook": "Namanya hitam, tapi sebenarnya dia paling terang di alam semesta.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menjelaskan cakram akresi dan radiasi Hawking dengan bahasa sederhana.",
+    "ringkasan": "Fakta tentang cara lubang hitam memancarkan energi.",
+    "kesulitan_visual": 3,
+    "butuh_riset": true,
+    "sumber": [
+      "https://science.nasa.gov/universe/black-holes/"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-009",
+    "tema": "edukasi teknologi",
+    "judul_kerja": "Cara HP Mengetahui Kamu Miring",
+    "hook": "HP-mu tahu kamu rebahan, bukan karena kamera, tapi karena sensor kecil.",
+    "format": "hitung-mundur",
+    "sudut_unik": "Menjelaskan sensor akselerometer lewat daftar langkah sederhana.",
+    "ringkasan": "Daftar cara sensor pada ponsel mendeteksi orientasi.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://developer.android.com/guide/topics/sensors/sensors_overview"
+    ],
+    "status": "baru",
+    "catatan": ""
+  },
+  {
+    "id": "ide-010",
+    "tema": "edukasi pengetahuan umum",
+    "judul_kerja": "Kenapa Langit Biru Tidak Ungu",
+    "hook": "Matahari kirim semua warna, tapi bumi pilih biru untuk kita lihat.",
+    "format": "kartu-fakta",
+    "sudut_unik": "Menjelaskan hamburan Rayleigh dengan fokus pada persepsi mata manusia.",
+    "ringkasan": "Fakta tentang hamburan cahaya dan sensitivitas mata.",
+    "kesulitan_visual": 2,
+    "butuh_riset": true,
+    "sumber": [
+      "https://spaceplace.nasa.gov/blue-sky/en/"
+    ],
+    "status": "baru",
+    "catatan": ""
+  }
+]

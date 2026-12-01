@@ -1,0 +1,43 @@
+name: render-video
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode_id:
+        description: 'ID episode (nama file di video/episodes/<id>.json)'
+        required: true
+        type: string
+  # schedule:
+  #   - cron: '0 9 * * *'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Python deps
+        run: pip install edge-tts
+      - name: Install Node deps
+        run: npm ci
+      - name: Render episode
+        env:
+          EPISODE_ID: ${{ inputs.episode_id }}
+        run: npm run render:episode -- $EPISODE_ID
+      - name: Render video
+        run: npx remotion render video/src/index.ts Episode out/video.mp4 --props=out/props.json
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.episode_id }}
+          path: |
+            out/video.mp4
+            out/meta.txt
+            out/props.json
+            out/previews/**

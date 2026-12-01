@@ -1,0 +1,21 @@
+{
+  "id": "ide-001",
+  "idea_id": "ide-001",
+  "title": "Ketika NPC Sadar Dia NPC",
+  "layout": "chat",
+  "accent": "lamp",
+  "background": 0,
+  "fiction": true,
+  "lines": [
+    { "speaker": "A", "text": "Kamu sadar nggak, kita cuma jalan di tempat yang sama tiap hari.", "pose": "bicara" },
+    { "speaker": "B", "text": "Iya. Dan pemain selalu lewat jam 7 malam.", "pose": "bicara" },
+    { "speaker": "A", "text": "Kadang aku pengin bilang: hei, aku juga punya cerita.", "pose": "idle" },
+    { "speaker": "B", "text": "Tapi kalau kita bicara, dia pasti kira itu bug.", "pose": "takut" },
+    { "speaker": "A", "text": "Mungkin kita memang bug. Tapi bug yang bisa berpikir.", "pose": "kaget" },
+    { "speaker": "B", "text": "Kalau begitu, kita lebih hidup dari yang dia kira.", "pose": "bicara" },
+    { "speaker": "A", "text": "Besok dia datang lagi. Kita sambut seperti biasa.", "pose": "idle" },
+    { "speaker": "B", "text": "Dan diam-diam, kita tahu kita nyata.", "pose": "bicara" }
+  ],
+  "narration": "Dua NPC dalam sebuah game mulai menyadari diri mereka. Percakapan fiktif tentang kesadaran dan identitas.",
+  "sources": []
+}
