@@ -79,7 +79,6 @@ for (let i = 0; i < lines.length; i++) {
       ok = fs.existsSync(outFile);
     } catch (e) {
       ok = false;
-      console.error('edge-tts error:', (e.stderr || e.message || '').toString().slice(0, 500));
     }
   }
   if (!ok) {
