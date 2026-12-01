@@ -20,5 +20,3 @@ if (cuts < target) {
   console.log(`[lint:cuts] OK: ${cuts} shot terdeteksi (target ${target})`);
 }
 process.exit(0);
-EOF
-echo done

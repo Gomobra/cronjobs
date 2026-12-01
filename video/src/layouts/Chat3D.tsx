@@ -98,5 +98,3 @@ export const Chat3DLayout: React.FC<EpisodeProps> = ({ episode, timeline }) => {
     </div>
   );
 };
-EOF
-echo done

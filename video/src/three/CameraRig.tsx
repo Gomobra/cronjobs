@@ -46,5 +46,3 @@ export const CameraRig: React.FC<{ shot: Shot | null }> = ({ shot }) => {
   else camera.lookAt(look);
   return null;
 };
-EOF
-echo done

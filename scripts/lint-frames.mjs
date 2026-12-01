@@ -40,5 +40,3 @@ for (const t of samples) {
 }
 if (failed) process.exit(1);
 console.log('[lint:frames] OK');
-EOF
-echo done

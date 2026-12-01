@@ -76,5 +76,3 @@ export const Character3D: React.FC<{ pose: Pose3D; accent: string; x?: number; y
     </group>
   );
 };
-EOF
-echo done

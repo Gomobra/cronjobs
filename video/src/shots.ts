@@ -48,5 +48,3 @@ export function currentShot(shots: Shot[], frame: number, fps: number): Shot | n
   }
   return shots[0] || null;
 }
-EOF
-echo done

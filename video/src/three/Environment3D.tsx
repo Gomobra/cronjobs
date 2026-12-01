@@ -53,5 +53,3 @@ export const Environment3D: React.FC<{ setIndex: number }> = ({ setIndex }) => {
     </>
   );
 };
-EOF
-echo done
