@@ -70,8 +70,8 @@ for (let i = 0; i < lines.length; i++) {
     try {
       execFileSync('edge-tts', [
         '--voice', voice,
-        '--pitch', pitch,
-        '--rate', rate,
+        `--pitch=${pitch}`,
+        `--rate=${rate}`,
         '-t', text,
         '--write-media', outFile,
         '--no-progress',
