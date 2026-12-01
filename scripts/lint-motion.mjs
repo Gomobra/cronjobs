@@ -18,5 +18,3 @@ if (bad.length) {
   process.exit(1);
 }
 console.log(`[lint:motion] OK (freeze segments: ${durations.length})`);
-EOF
-echo done
