@@ -24,6 +24,7 @@
     "zod": "^4.0.0",
     "canvas": "^3.2.0",
     "@remotion/three": "^4.0.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "@react-three/fiber": "^9.0.0"
   }
 }
