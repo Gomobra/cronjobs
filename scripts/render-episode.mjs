@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync, spawnSync, execFileSync } from 'node:child_process';
 
 const root = path.resolve(process.cwd());
 const episodeId = process.argv[2];
@@ -68,10 +68,14 @@ for (let i = 0; i < lines.length; i++) {
   let ok = false;
   for (let attempt = 0; attempt < 2 && !ok; attempt++) {
     try {
-      execSync(
-        `edge-tts --voice ${voice} --pitch "${pitch}" --rate "${rate}" -t ${JSON.stringify(text)} --write-media ${JSON.stringify(outFile)} --no-progress`,
-        { stdio: 'pipe' }
-      );
+      execFileSync('edge-tts', [
+        '--voice', voice,
+        '--pitch', pitch,
+        '--rate', rate,
+        '-t', text,
+        '--write-media', outFile,
+        '--no-progress',
+      ], { stdio: 'pipe' });
       ok = fs.existsSync(outFile);
     } catch (e) {
       ok = false;
@@ -97,7 +101,7 @@ for (let i = 0; i < lines.length; i++) {
   // measure duration
   let dur = 0;
   try {
-    const out = execSync(`ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 ${JSON.stringify(outFile)}`, { encoding: 'utf8' });
+    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', outFile], { encoding: 'utf8' });
     dur = parseFloat(out.trim());
   } catch (e) {
     dur = 2;
