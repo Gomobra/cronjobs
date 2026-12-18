@@ -1,6 +1,7 @@
 playwright
-rapidocr-onnxruntime
+rapidocr
 opencv-python-headless
 pillow
 numpy
 easyocr
+onnxruntime
