@@ -7,7 +7,6 @@ on:
     - cron: '0 0,6,12 * * *'
   workflow_dispatch:
 
-# Cegah overlap — kalau run sebelumnya masih jalan, yang baru antri
 concurrency:
   group: teaserfast-bot
   cancel-in-progress: false
@@ -15,7 +14,7 @@ concurrency:
 jobs:
   bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 355            # 5j55m — safety cap job (bot berhenti sendiri 5j45m)
+    timeout-minutes: 355            # 5j55m — safety cap job
 
     steps:
       - name: Checkout
@@ -28,7 +27,7 @@ jobs:
           cache: 'pip'
           cache-dependency-path: teaserfast/requirements.txt
 
-      # ── Cache Playwright Chromium ──────────────────────────
+      # ── Cache Playwright Chromium (~150MB) ─────────────────
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
@@ -37,7 +36,7 @@ jobs:
           restore-keys: |
             ms-playwright-${{ runner.os }}-
 
-      # ── Cache model EasyOCR (Cyrillic + Latin, ~100MB) ────
+      # ── Cache EasyOCR models (Cyrillic + Latin, ~100MB) ────
       - name: Cache EasyOCR models
         uses: actions/cache@v4
         with:
@@ -48,15 +47,14 @@ jobs:
           restore-keys: |
             easyocr-models-${{ runner.os }}-
 
-      # ── Cache model RapidOCR (PP-OCRv4/v5 bundled di wheel) ─
-      # RapidOCR men-download model saat pertama kali dipakai kalau
-      # tidak bundled di wheel — cache ini mencegah re-download.
+      # ── Cache RapidOCR models ──────────────────────────────
       - name: Cache RapidOCR models
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/rapidocr
             ~/.rapidocr
+            ~/.cache/modelscope
           key: rapidocr-models-${{ runner.os }}-${{ hashFiles('teaserfast/requirements.txt') }}
           restore-keys: |
             rapidocr-models-${{ runner.os }}-
@@ -69,15 +67,15 @@ jobs:
       - name: Install Chromium + system libs
         run: playwright install --with-deps chromium
 
-      # ── Pre-download EasyOCR models (cache miss saja) ──────
+      # ── Pre-download EasyOCR models (no-op kalau cache hit) ─
       - name: Pre-download EasyOCR models
         run: |
           python -c "import easyocr; easyocr.Reader(['ru','en'], gpu=False); print('[init] EasyOCR models ready')"
 
-      # ── Pre-warm RapidOCR (cache miss saja) ────────────────
+      # ── Pre-warm RapidOCR (no-op kalau cache hit) ──────────
       - name: Pre-warm RapidOCR
         run: |
-          python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR(); print('[init] RapidOCR ready')"
+          python -c "from rapidocr import RapidOCR; RapidOCR(); print('[init] RapidOCR ready')"
 
       # ── Jalankan bot ───────────────────────────────────────
       - name: Run bot
@@ -99,9 +97,8 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      # ── Upload debug artifacts kalau berhasil tapi ada captcha ─
-      # (opsional — komentari kalau tidak perlu)
-      - name: Upload debug artifacts (kalau sukses, 1 sample)
+      # ── Upload sample artifacts kalau sukses ───────────────
+      - name: Upload sample artifacts (kalau sukses)
         if: success()
         uses: actions/upload-artifact@v4
         with:
