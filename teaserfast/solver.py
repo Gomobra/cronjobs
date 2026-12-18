@@ -5,30 +5,33 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageDraw
 
-# === IMPORT RAPIDOCR ===
+# ─── OCR ENGINES ──────────────────────────────────────────────
+OCR_AVAILABLE = False
+OCR_ENGINE = None
 try:
     from rapidocr_onnxruntime import RapidOCR
-    OCR_ENGINE = RapidOCR()
+    OCR_ENGINE = RapidOCR()          # pakai model default bawaan, JANGAN hardcode path
     OCR_AVAILABLE = True
-    print("[solver] ✅ RapidOCR aktif", flush=True)
+    print("[solver] ✅ RapidOCR aktif (default models)", flush=True)
 except Exception as e:
-    OCR_AVAILABLE = False
     print(f"[solver] ❌ RapidOCR gagal dimuat: {e}", flush=True)
 
-# ============================================================
-# CONFIG
-# ============================================================
+EASY_AVAILABLE = False
+EASY_READER = None
+try:
+    import easyocr
+    EASY_READER = easyocr.Reader(['ru', 'en'], gpu=False)
+    EASY_AVAILABLE = True
+    print("[solver] ✅ EasyOCR aktif (ru+en)", flush=True)
+except Exception as e:
+    print(f"[solver] ⚠️ EasyOCR tidak aktif: {e}", flush=True)
+
+
+# ─── CONFIG ───────────────────────────────────────────────────
 DEBUG = True
 DEBUG_DIR = "debug_output"
-
 WORK_MIN_WIDTH = 1600
 MAX_UPSCALE    = 4.0
-
-# Threshold permisif → anti-alias edge angka tidak hilang (tidak menipis)
-COLOR_CHROMA   = 10    # was 15
-DARK_THRESHOLD = 170   # was 120
-WHITE_CUTOFF   = 245   # was 240
-
 RESAMPLE = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
 
 if DEBUG and not os.path.exists(DEBUG_DIR):
@@ -38,9 +41,8 @@ def log(*args):
     if DEBUG:
         print("[solver]", *args, flush=True)
 
-# ============================================================
-# IMAGE HELPERS
-# ============================================================
+
+# ─── IMAGE HELPERS ────────────────────────────────────────────
 def load_image(img_bytes):
     try:
         if isinstance(img_bytes, Image.Image):
@@ -52,6 +54,7 @@ def load_image(img_bytes):
         log("Image loading error:", e)
         return None
 
+
 def prepare_working_image(img):
     w, h = img.size
     if w < 800:
@@ -62,130 +65,396 @@ def prepare_working_image(img):
         scale = 1.0
     return img, scale
 
-# ============================================================
-# HEADER OCR
-# ============================================================
-def read_target(img):
-    if not OCR_AVAILABLE: return None
-    W, H = img.size
-    header = img.crop((0, 0, W, int(H * 0.15)))
+
+# ─── OCR WRAPPERS ─────────────────────────────────────────────
+def _rapid_full(img_np):
+    """Return list of dicts: {box, text, score}"""
+    if not OCR_AVAILABLE or OCR_ENGINE is None:
+        return []
     try:
-        result, _ = OCR_ENGINE(np.array(header))
-        if result:
-            for item in result:
-                nums = re.findall(r'\d{2}', item[1])
-                if nums:
-                    target = nums[-1]
-                    log(f"Target terbaca: {target}")
-                    return target
+        out = OCR_ENGINE(img_np)
+        # rapidocr_onnxruntime: (result, elapse)
+        if isinstance(out, tuple):
+            result = out[0]
+        else:
+            result = out
+        if not result:
+            return []
+        parsed = []
+        for item in result:
+            try:
+                box   = item[0]
+                text  = str(item[1])
+                score = float(item[2])
+            except Exception:
+                continue
+            parsed.append({"box": box, "text": text, "score": score})
+        return parsed
     except Exception as e:
-        log(f"Header OCR error: {e}")
-    log("Header tidak berhasil dibaca")
+        log("rapid_full err:", e)
+        return []
+
+
+def _easy_full(img_np, allowlist=None):
+    """Return list of dicts: {box, text, score}"""
+    if not EASY_AVAILABLE or EASY_READER is None:
+        return []
+    try:
+        res = EASY_READER.readtext(
+            img_np, detail=1, paragraph=False,
+            allowlist=allowlist,
+        )
+        parsed = []
+        for item in res:
+            try:
+                box   = item[0]
+                text  = str(item[1])
+                score = float(item[2])
+            except Exception:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            parsed.append({
+                "box": [[min(xs), min(ys)], [max(xs), min(ys)],
+                        [max(xs), max(ys)], [min(xs), max(ys)]],
+                "text": text, "score": score,
+            })
+        return parsed
+    except Exception as e:
+        log("easy_full err:", e)
+        return []
+
+
+# ─── HEADER PARSER ────────────────────────────────────────────
+def read_target(img):
+    W, H = img.size
+
+    for frac in (0.20, 0.28, 0.36):
+        header = img.crop((0, 0, W, int(H * frac)))
+        header_np = np.array(header)
+
+        texts = []
+        if EASY_AVAILABLE:
+            for it in _easy_full(header_np):
+                texts.append(it["text"])
+        if OCR_AVAILABLE:
+            for it in _rapid_full(header_np):
+                texts.append(it["text"])
+
+        if not texts:
+            continue
+
+        full_text = " ".join(texts)
+        log(f"Header[{frac}] text: '{full_text[:120]}'")
+
+        # Pattern utama: "Найдите число: 15"
+        m = re.search(r'число\D*(\d{2})', full_text, re.IGNORECASE)
+        if m:
+            log(f"Target (число): {m.group(1)}")
+            return m.group(1)
+
+        # OCR kadang baca "Найдите" jadi aneh; cari 2-digit setelah titik dua
+        m = re.search(r'[:\-]\s*(\d{2})(?!\d)', full_text)
+        if m:
+            log(f"Target (colon): {m.group(1)}")
+            return m.group(1)
+
+        # Fallback: 2-digit terakhir yang berdiri sendiri
+        nums = re.findall(r'(?<!\d)(\d{2})(?!\d)', full_text)
+        if nums:
+            log(f"Target (fallback): {nums[-1]}")
+            return nums[-1]
+
+    log("Header gagal dibaca")
     return None
 
-# ============================================================
-# MASK & BODY OCR (MEMERTAHANKAN WARNA + EDGE ANTI-ALIAS)
-# ============================================================
-def clean_image_for_ocr(rgb):
+
+# ─── BODY PREPROCESSING ───────────────────────────────────────
+def _remove_lines_and_background(body_rgb):
     """
-    Menghilangkan latar belakang abu-abu, MEMPERTAHANKAN warna asli angka
-    plus anti-aliased edge (tidak menipis).
+    Pisahkan piksel 'angka' dari background putih & garis abu-abu tipis.
+    Return mask (uint8 0/1) dan fitur warna per piksel (H,S,V).
     """
-    mx = rgb.max(axis=2).astype(np.int16)
-    mn = rgb.min(axis=2).astype(np.int16)
-    chroma     = mx - mn
-    brightness = rgb.mean(axis=2)
+    hsv = cv2.cvtColor(body_rgb, cv2.COLOR_RGB2HSV)
+    Hch, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
 
-    colored = (chroma > COLOR_CHROMA) & (brightness < WHITE_CUTOFF)
-    dark    = brightness < DARK_THRESHOLD
-    mask    = (colored | dark).astype(np.uint8)
+    # Kandidat berwarna (bukan abu-abu)
+    colored = (S > 45) & (V > 40) & (V < 252)
 
-    # Dilation 1px (cross) → ambil edge anti-alias yang tadinya hilang
-    kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    mask = cv2.dilate(mask, kernel, iterations=1).astype(bool)
+    # Kandidat gelap (termasuk angka hitam seperti 26/15/50 di contoh 3)
+    dark_raw = ((V < 155) & (S <= 45)).astype(np.uint8) * 255
 
-    clean_rgb = np.full_like(rgb, 255)
-    clean_rgb[mask] = rgb[mask]
+    # Buang garis abu-abu tipis via opening (garis ~1-2px, digit >=3px)
+    kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    dark = cv2.morphologyEx(dark_raw, cv2.MORPH_OPEN, kernel_open) > 0
 
-    return Image.fromarray(clean_rgb)
+    mask = (colored | dark).astype(np.uint8)
+    return mask, hsv
 
-def find_target_in_body(rgb, target):
-    clean_img = clean_image_for_ocr(rgb)
 
-    if DEBUG:
-        clean_img.save(f"{DEBUG_DIR}/01_clean_color_{target}.jpg")
+def _color_layers(body_rgb, mask, hsv, max_layers=12):
+    """
+    Pecah body jadi beberapa layer warna supaya angka yang tumpuk
+    dengan warna beda (mis. 15 biru tua vs 50 biru muda) terpisah.
+    """
+    Hch, S, V = hsv[:, :, 0].astype(np.float32), \
+                hsv[:, :, 1].astype(np.float32), \
+                hsv[:, :, 2].astype(np.float32)
 
+    ys, xs = np.where(mask > 0)
+    if len(xs) < 30:
+        return []
+
+    # Fitur warna per piksel: hue (circular), S, V
+    # Hue di OpenCV 0..179 — jadikan vektor circular (cos,sin) supaya merah dekat 180
+    ang = Hch[ys, xs] * (np.pi / 90.0)
+    feats = np.column_stack([
+        np.cos(ang) * S[ys, xs],
+        np.sin(ang) * S[ys, xs],
+        V[ys, xs],
+    ]).astype(np.float32)
+
+    k = min(max_layers, max(3, len(xs) // 800))
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.5)
+    try:
+        _, labels, _ = cv2.kmeans(
+            feats, k, None, criteria, 3, cv2.KMEANS_PP_CENTERS
+        )
+    except Exception as e:
+        log("kmeans err:", e)
+        return [(mask, body_rgb)]
+
+    layers = []
+    for c in range(k):
+        sel = (labels.flatten() == c)
+        if sel.sum() < 60:
+            continue
+        layer_mask = np.zeros(mask.shape, dtype=np.uint8)
+        layer_mask[ys[sel], xs[sel]] = 1
+
+        # Bersihkan noise kecil
+        layer_mask = cv2.morphologyEx(
+            layer_mask, cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
+        )
+        if layer_mask.sum() < 60:
+            continue
+
+        # Gambar "hitam di atas putih" untuk OCR
+        canvas = np.full_like(body_rgb, 255)
+        canvas[layer_mask > 0] = body_rgb[layer_mask > 0]
+        layers.append((layer_mask, canvas))
+
+    return layers
+
+
+def _group_components(mask, y_offset=0):
+    """
+    Gabungkan connected components yang berdekatan secara horizontal
+    supaya dua digit dari satu angka (mis. '5' dan '0') masuk satu box.
+    """
+    # Dilasi horizontal, sedikit vertikal
+    dil = cv2.dilate(
+        mask,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5)),
+        iterations=1,
+    )
+    num, _, stats, _ = cv2.connectedComponentsWithStats(dil)
+
+    boxes = []
+    H, W = mask.shape[:2]
+    for i in range(1, num):
+        x, y, w, h, area = stats[i]
+        if w < 12 or h < 8:
+            continue
+        if area < 80:
+            continue
+        x0 = max(0, x - 4)
+        y0 = max(0, y - 4 + y_offset)
+        x1 = min(W, x + w + 4)
+        y1 = min(H, y + h + 4 + y_offset)
+        boxes.append((x0, y0, x1, y1))
+    return boxes
+
+
+def _deskew_crop(crop_rgb, crop_mask):
+    """
+    Putar crop supaya dua digit horizontal.
+    """
+    ys, xs = np.where(crop_mask > 0)
+    if len(xs) < 15:
+        return crop_rgb
+
+    pts = np.column_stack([xs, ys]).astype(np.float32)
+    rect = cv2.minAreaRect(pts)
+    (cx, cy), (rw, rh), angle = rect
+
+    # OpenCV >=4.5: angle di [-90,0); normalisasi supaya sisi panjang horizontal
+    if rw < rh:
+        rw, rh = rh, rw
+        angle += 90
+    if angle < -45:
+        angle += 90
+    if angle > 45:
+        angle -= 90
+
+    h, w = crop_rgb.shape[:2]
+    M = cv2.getRotationMatrix2D((cx, cy), angle, 1.0)
+    cos = abs(M[0, 0]); sin = abs(M[0, 1])
+    nW = int(h * sin + w * cos)
+    nH = int(h * cos + w * sin)
+    M[0, 2] += nW / 2.0 - cx
+    M[1, 2] += nH / 2.0 - cy
+
+    rotated = cv2.warpAffine(
+        crop_rgb, M, (nW, nH),
+        borderValue=(255, 255, 255),
+    )
+    return rotated
+
+
+def _ocr_digits_from_crop(crop_rgb):
+    """
+    Coba baca 2 digit dari crop, baik pakai RapidOCR maupun EasyOCR.
+    Return list of (text_digits, score)
+    """
+    results = []
+
+    # Upscale kalau kecil
+    h, w = crop_rgb.shape[:2]
+    if w < 120:
+        s = 120.0 / max(w, 1)
+        crop_rgb = cv2.resize(
+            crop_rgb, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
+        )
+
+    # Padding putih
+    crop_rgb = cv2.copyMakeBorder(
+        crop_rgb, 12, 12, 12, 12,
+        cv2.BORDER_CONSTANT, value=(255, 255, 255)
+    )
+
+    # Coba beberapa sudut rotasi kecil (kalau deskew kurang pas)
+    for ang in (0, -15, 15, -30, 30):
+        img = crop_rgb
+        if ang != 0:
+            hh, ww = img.shape[:2]
+            M = cv2.getRotationMatrix2D((ww / 2, hh / 2), ang, 1.0)
+            img = cv2.warpAffine(
+                img, M, (ww, hh),
+                borderValue=(255, 255, 255)
+            )
+
+        if EASY_AVAILABLE:
+            for it in _easy_full(img, allowlist='0123456789'):
+                digits = "".join(re.findall(r'\d', it["text"]))
+                if len(digits) >= 2:
+                    results.append((digits, it["score"]))
+
+        if OCR_AVAILABLE:
+            for it in _rapid_full(img):
+                digits = "".join(re.findall(r'\d', it["text"]))
+                if len(digits) >= 2:
+                    results.append((digits, it["score"]))
+
+        if results:
+            break
+
+    return results
+
+
+# ─── BODY SEARCH ──────────────────────────────────────────────
+def find_target_in_body(working_img, target):
+    rgb = np.array(working_img)
     H, W = rgb.shape[:2]
 
-    try:
-        result, _ = OCR_ENGINE(np.array(clean_img))
-        if not result: return None
-    except Exception as e:
-        log(f"Body OCR error: {e}")
-        return None
+    # Buang area header
+    y_body_start = int(H * 0.16)
+    body_rgb = rgb[y_body_start:, :, :]
 
-    matches = []
-    debug_canvas = clean_img.copy()
-    draw = ImageDraw.Draw(debug_canvas)
-
-    for item in result:
-        box = item[0]
-        text = item[1]
-        try: score = float(item[2])
-        except: score = 0.0
-
-        x0 = min(p[0] for p in box)
-        y0 = min(p[1] for p in box)
-        x1 = max(p[0] for p in box)
-        y1 = max(p[1] for p in box)
-
-        if y0 < H * 0.20: continue
-
-        digits = "".join(re.findall(r'\d', text))
-
-        if target in digits:
-            idx = digits.find(target)
-            char_w = (x1 - x0) / len(digits) if len(digits) > 0 else 0
-
-            sub_x0 = x0 + idx * char_w
-            sub_x1 = x0 + (idx + len(target)) * char_w
-
-            cx = (sub_x0 + sub_x1) / 2
-            cy = (y0 + y1) / 2
-
-            matches.append({
-                "center": (cx, cy),
-                "confidence": score,
-                "bbox": (int(sub_x0), int(y0), int(sub_x1), int(y1)),
-                "text": text
-            })
-            log(f"Match: {target} found in '{text}' at ({cx:.0f},{cy:.0f})")
-
-            draw.rectangle([int(sub_x0), int(y0), int(sub_x1), int(y1)],
-                           outline="green", width=4)
-            draw.text((int(sub_x0), max(0, int(y0)-15)),
-                      f"MATCH: {text}", fill="green")
-        else:
-            draw.rectangle([x0, y0, x1, y1], outline="blue", width=2)
+    mask, hsv = _remove_lines_and_background(body_rgb)
 
     if DEBUG:
-        debug_canvas.save(f"{DEBUG_DIR}/02_final_color_{target}.jpg")
+        dbg = np.full_like(body_rgb, 255)
+        dbg[mask > 0] = body_rgb[mask > 0]
+        Image.fromarray(dbg).save(f"{DEBUG_DIR}/01_mask_{target}.jpg")
 
-    if not matches:
+    layers = _color_layers(body_rgb, mask, hsv)
+
+    best_match = None
+
+    for layer_idx, (layer_mask, layer_canvas) in enumerate(layers):
+        boxes = _group_components(layer_mask)
+
+        for (x0, y0, x1, y1) in boxes:
+            # crop dari canvas (hitam-di-putih)
+            crop_rgb  = layer_canvas[y0:y1, x0:x1]
+            crop_mask = layer_mask[y0:y1, x0:x1]
+
+            deskewed = _deskew_crop(crop_rgb, crop_mask)
+
+            ocr_res = _ocr_digits_from_crop(deskewed)
+            if not ocr_res:
+                continue
+
+            # Pilih hasil dengan skor tertinggi
+            ocr_res.sort(key=lambda x: x[1], reverse=True)
+            digits, score = ocr_res[0]
+
+            log(f"[layer {layer_idx}] box=({x0},{y0},{x1},{y1}) "
+                f"digits='{digits}' score={score:.2f}")
+
+            if target in digits:
+                cx = (x0 + x1) / 2.0
+                cy = (y0 + y1) / 2.0 + y_body_start
+                cand = {
+                    "center": (cx, cy),
+                    "confidence": score,
+                    "method": f"color_layer_{layer_idx}",
+                }
+                if best_match is None or score > best_match["confidence"]:
+                    best_match = cand
+
+    # ── Fallback: whole-body OCR bersih ──
+    if best_match is None and OCR_AVAILABLE:
+        log("Fallback: whole-body OCR")
+        clean_rgb = np.full_like(body_rgb, 255)
+        clean_rgb[mask > 0] = body_rgb[mask > 0]
+        clean_img = Image.fromarray(clean_rgb)
+
+        for it in _rapid_full(np.array(clean_img)):
+            box  = it["box"]
+            text = it["text"]
+            digits = "".join(re.findall(r'\d', text))
+            if target not in digits:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            cx = (min(xs) + max(xs)) / 2.0
+            cy = (min(ys) + max(ys)) / 2.0 + y_body_start
+            cand = {
+                "center": (cx, cy),
+                "confidence": it["score"],
+                "method": "whole_fallback",
+            }
+            if best_match is None or it["score"] > best_match["confidence"]:
+                best_match = cand
+
+    if best_match is None:
+        log(f"Target {target} tidak ditemukan")
         return None
 
-    matches.sort(key=lambda m: m["confidence"], reverse=True)
-    return matches[0]
+    return best_match
 
-# ============================================================
-# MAIN SOLVE
-# ============================================================
+
+# ─── MAIN SOLVE ───────────────────────────────────────────────
 def solve(img_bytes, target_override=None):
-    if not OCR_AVAILABLE:
-        raise RuntimeError("RapidOCR belum terinstal")
+    if not OCR_AVAILABLE and not EASY_AVAILABLE:
+        raise RuntimeError("Tidak ada OCR engine yang aktif")
 
     original = load_image(img_bytes)
-    if original is None: return None
+    if original is None:
+        return None
 
     working, scale = prepare_working_image(original)
 
@@ -194,18 +463,18 @@ def solve(img_bytes, target_override=None):
     else:
         target = read_target(working)
 
-    if target is None: return None
+    if target is None:
+        log("❌ Target tidak terbaca dari header")
+        return None
 
     log(f"Searching target: {target}")
-    rgb = np.array(working)
-
-    best = find_target_in_body(rgb, target)
+    best = find_target_in_body(working, target)
     if best is None:
-        log(f"Target {target} tidak ditemukan di body")
+        log(f"❌ Target {target} tidak ditemukan di body")
         return None
 
     cx, cy = best["center"]
-    result = (int(cx / scale), int(cy / scale))
+    result = (int(round(cx / scale)), int(round(cy / scale)))
 
-    log(f"✅ MATCH {target} coordinates={result}")
+    log(f"✅ MATCH {target} coords={result} method={best['method']}")
     return result
