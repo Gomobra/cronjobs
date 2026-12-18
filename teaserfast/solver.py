@@ -7,17 +7,22 @@ from PIL import Image, ImageOps, ImageDraw
 
 # ─── OCR ENGINES ──────────────────────────────────────────────
 OCR_AVAILABLE = False
-OCR_ENGINE = None
+OCR_ENGINE    = None
 try:
-    from rapidocr_onnxruntime import RapidOCR
-    OCR_ENGINE = RapidOCR()          # pakai model default bawaan, JANGAN hardcode path
+    from rapidocr import RapidOCR
+    OCR_ENGINE = RapidOCR()          # pakai model default bawaan, backend ONNX auto
     OCR_AVAILABLE = True
-    print("[solver] ✅ RapidOCR aktif (default models)", flush=True)
+    try:
+        import rapidocr as _rc
+        _ver = getattr(_rc, "__version__", "?")
+        print(f"[solver] ✅ RapidOCR {_ver} aktif (default models)", flush=True)
+    except Exception:
+        print("[solver] ✅ RapidOCR aktif (default models)", flush=True)
 except Exception as e:
     print(f"[solver] ❌ RapidOCR gagal dimuat: {e}", flush=True)
 
 EASY_AVAILABLE = False
-EASY_READER = None
+EASY_READER    = None
 try:
     import easyocr
     EASY_READER = easyocr.Reader(['ru', 'en'], gpu=False)
@@ -68,31 +73,63 @@ def prepare_working_image(img):
 
 # ─── OCR WRAPPERS ─────────────────────────────────────────────
 def _rapid_full(img_np):
-    """Return list of dicts: {box, text, score}"""
+    """
+    Return list of dicts: {box, text, score}
+    Handle rapidocr v2/v3 (object/dict) + legacy rapidocr_onnxruntime (tuple).
+    """
     if not OCR_AVAILABLE or OCR_ENGINE is None:
         return []
     try:
         out = OCR_ENGINE(img_np)
-        # rapidocr_onnxruntime: (result, elapse)
-        if isinstance(out, tuple):
-            result = out[0]
-        else:
-            result = out
-        if not result:
-            return []
+    except Exception as e:
+        log("rapid_full call err:", e)
+        return []
+
+    boxes = txts = scores = None
+
+    # rapidocr v3: objek dengan .boxes/.txts/.scores
+    if hasattr(out, "boxes"):
+        boxes  = out.boxes
+        txts   = out.txts
+        scores = out.scores
+    # rapidocr v2: dict
+    elif isinstance(out, dict):
+        boxes  = out.get("boxes", [])
+        txts   = out.get("txts", [])
+        scores = out.get("scores", [])
+    # rapidocr_onnxruntime legacy: (result, elapse)
+    elif isinstance(out, tuple):
+        result = out[0] if out else []
         parsed = []
-        for item in result:
+        for item in (result or []):
             try:
-                box   = item[0]
-                text  = str(item[1])
-                score = float(item[2])
+                parsed.append({
+                    "box":   item[0],
+                    "text":  str(item[1]),
+                    "score": float(item[2]),
+                })
             except Exception:
                 continue
-            parsed.append({"box": box, "text": text, "score": score})
         return parsed
-    except Exception as e:
-        log("rapid_full err:", e)
+    else:
         return []
+
+    if boxes is None or txts is None or scores is None:
+        return []
+
+    parsed = []
+    for box, text, score in zip(boxes, txts, scores):
+        try:
+            if hasattr(box, "tolist"):
+                box = box.tolist()
+            parsed.append({
+                "box":   box,
+                "text":  str(text),
+                "score": float(score),
+            })
+        except Exception:
+            continue
+    return parsed
 
 
 def _easy_full(img_np, allowlist=None):
@@ -101,8 +138,7 @@ def _easy_full(img_np, allowlist=None):
         return []
     try:
         res = EASY_READER.readtext(
-            img_np, detail=1, paragraph=False,
-            allowlist=allowlist,
+            img_np, detail=1, paragraph=False, allowlist=allowlist,
         )
         parsed = []
         for item in res:
@@ -153,13 +189,13 @@ def read_target(img):
             log(f"Target (число): {m.group(1)}")
             return m.group(1)
 
-        # OCR kadang baca "Найдите" jadi aneh; cari 2-digit setelah titik dua
+        # OCR kadang baca "Найдите" aneh; cari 2-digit setelah titik dua
         m = re.search(r'[:\-]\s*(\d{2})(?!\d)', full_text)
         if m:
             log(f"Target (colon): {m.group(1)}")
             return m.group(1)
 
-        # Fallback: 2-digit terakhir yang berdiri sendiri
+        # Fallback: 2-digit terakhir berdiri sendiri
         nums = re.findall(r'(?<!\d)(\d{2})(?!\d)', full_text)
         if nums:
             log(f"Target (fallback): {nums[-1]}")
@@ -173,7 +209,7 @@ def read_target(img):
 def _remove_lines_and_background(body_rgb):
     """
     Pisahkan piksel 'angka' dari background putih & garis abu-abu tipis.
-    Return mask (uint8 0/1) dan fitur warna per piksel (H,S,V).
+    Return mask (uint8 0/1) + HSV.
     """
     hsv = cv2.cvtColor(body_rgb, cv2.COLOR_RGB2HSV)
     Hch, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
@@ -181,7 +217,7 @@ def _remove_lines_and_background(body_rgb):
     # Kandidat berwarna (bukan abu-abu)
     colored = (S > 45) & (V > 40) & (V < 252)
 
-    # Kandidat gelap (termasuk angka hitam seperti 26/15/50 di contoh 3)
+    # Kandidat gelap (termasuk angka hitam spt 26/15/50 di contoh 3)
     dark_raw = ((V < 155) & (S <= 45)).astype(np.uint8) * 255
 
     # Buang garis abu-abu tipis via opening (garis ~1-2px, digit >=3px)
@@ -194,19 +230,18 @@ def _remove_lines_and_background(body_rgb):
 
 def _color_layers(body_rgb, mask, hsv, max_layers=12):
     """
-    Pecah body jadi beberapa layer warna supaya angka yang tumpuk
-    dengan warna beda (mis. 15 biru tua vs 50 biru muda) terpisah.
+    Pecah body jadi beberapa layer warna supaya angka tumpuk beda warna
+    (mis. 15 biru tua vs 50 biru muda) terpisah.
     """
-    Hch, S, V = hsv[:, :, 0].astype(np.float32), \
-                hsv[:, :, 1].astype(np.float32), \
-                hsv[:, :, 2].astype(np.float32)
+    Hch = hsv[:, :, 0].astype(np.float32)
+    S   = hsv[:, :, 1].astype(np.float32)
+    V   = hsv[:, :, 2].astype(np.float32)
 
     ys, xs = np.where(mask > 0)
     if len(xs) < 30:
         return []
 
-    # Fitur warna per piksel: hue (circular), S, V
-    # Hue di OpenCV 0..179 — jadikan vektor circular (cos,sin) supaya merah dekat 180
+    # Hue circular → (cos, sin) × S + V
     ang = Hch[ys, xs] * (np.pi / 90.0)
     feats = np.column_stack([
         np.cos(ang) * S[ys, xs],
@@ -232,7 +267,6 @@ def _color_layers(body_rgb, mask, hsv, max_layers=12):
         layer_mask = np.zeros(mask.shape, dtype=np.uint8)
         layer_mask[ys[sel], xs[sel]] = 1
 
-        # Bersihkan noise kecil
         layer_mask = cv2.morphologyEx(
             layer_mask, cv2.MORPH_OPEN,
             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
@@ -240,7 +274,6 @@ def _color_layers(body_rgb, mask, hsv, max_layers=12):
         if layer_mask.sum() < 60:
             continue
 
-        # Gambar "hitam di atas putih" untuk OCR
         canvas = np.full_like(body_rgb, 255)
         canvas[layer_mask > 0] = body_rgb[layer_mask > 0]
         layers.append((layer_mask, canvas))
@@ -250,10 +283,9 @@ def _color_layers(body_rgb, mask, hsv, max_layers=12):
 
 def _group_components(mask, y_offset=0):
     """
-    Gabungkan connected components yang berdekatan secara horizontal
-    supaya dua digit dari satu angka (mis. '5' dan '0') masuk satu box.
+    Gabungkan connected components berdekatan horizontal supaya dua digit
+    satu angka (mis. '5' + '0') masuk satu box.
     """
-    # Dilasi horizontal, sedikit vertikal
     dil = cv2.dilate(
         mask,
         cv2.getStructuringElement(cv2.MORPH_RECT, (21, 5)),
@@ -278,9 +310,7 @@ def _group_components(mask, y_offset=0):
 
 
 def _deskew_crop(crop_rgb, crop_mask):
-    """
-    Putar crop supaya dua digit horizontal.
-    """
+    """Putar crop supaya dua digit horizontal."""
     ys, xs = np.where(crop_mask > 0)
     if len(xs) < 15:
         return crop_rgb
@@ -289,7 +319,6 @@ def _deskew_crop(crop_rgb, crop_mask):
     rect = cv2.minAreaRect(pts)
     (cx, cy), (rw, rh), angle = rect
 
-    # OpenCV >=4.5: angle di [-90,0); normalisasi supaya sisi panjang horizontal
     if rw < rh:
         rw, rh = rh, rw
         angle += 90
@@ -306,21 +335,19 @@ def _deskew_crop(crop_rgb, crop_mask):
     M[0, 2] += nW / 2.0 - cx
     M[1, 2] += nH / 2.0 - cy
 
-    rotated = cv2.warpAffine(
+    return cv2.warpAffine(
         crop_rgb, M, (nW, nH),
         borderValue=(255, 255, 255),
     )
-    return rotated
 
 
 def _ocr_digits_from_crop(crop_rgb):
     """
     Coba baca 2 digit dari crop, baik pakai RapidOCR maupun EasyOCR.
-    Return list of (text_digits, score)
+    Return list of (text_digits, score).
     """
     results = []
 
-    # Upscale kalau kecil
     h, w = crop_rgb.shape[:2]
     if w < 120:
         s = 120.0 / max(w, 1)
@@ -328,13 +355,11 @@ def _ocr_digits_from_crop(crop_rgb):
             crop_rgb, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
         )
 
-    # Padding putih
     crop_rgb = cv2.copyMakeBorder(
         crop_rgb, 12, 12, 12, 12,
         cv2.BORDER_CONSTANT, value=(255, 255, 255)
     )
 
-    # Coba beberapa sudut rotasi kecil (kalau deskew kurang pas)
     for ang in (0, -15, 15, -30, 30):
         img = crop_rgb
         if ang != 0:
@@ -368,7 +393,6 @@ def find_target_in_body(working_img, target):
     rgb = np.array(working_img)
     H, W = rgb.shape[:2]
 
-    # Buang area header
     y_body_start = int(H * 0.16)
     body_rgb = rgb[y_body_start:, :, :]
 
@@ -380,24 +404,20 @@ def find_target_in_body(working_img, target):
         Image.fromarray(dbg).save(f"{DEBUG_DIR}/01_mask_{target}.jpg")
 
     layers = _color_layers(body_rgb, mask, hsv)
-
     best_match = None
 
     for layer_idx, (layer_mask, layer_canvas) in enumerate(layers):
         boxes = _group_components(layer_mask)
 
         for (x0, y0, x1, y1) in boxes:
-            # crop dari canvas (hitam-di-putih)
             crop_rgb  = layer_canvas[y0:y1, x0:x1]
             crop_mask = layer_mask[y0:y1, x0:x1]
 
             deskewed = _deskew_crop(crop_rgb, crop_mask)
-
-            ocr_res = _ocr_digits_from_crop(deskewed)
+            ocr_res  = _ocr_digits_from_crop(deskewed)
             if not ocr_res:
                 continue
 
-            # Pilih hasil dengan skor tertinggi
             ocr_res.sort(key=lambda x: x[1], reverse=True)
             digits, score = ocr_res[0]
 
@@ -423,8 +443,8 @@ def find_target_in_body(working_img, target):
         clean_img = Image.fromarray(clean_rgb)
 
         for it in _rapid_full(np.array(clean_img)):
-            box  = it["box"]
-            text = it["text"]
+            box    = it["box"]
+            text   = it["text"]
             digits = "".join(re.findall(r'\d', text))
             if target not in digits:
                 continue
@@ -443,7 +463,6 @@ def find_target_in_body(working_img, target):
     if best_match is None:
         log(f"Target {target} tidak ditemukan")
         return None
-
     return best_match
 
 
