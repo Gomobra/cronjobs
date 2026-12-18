@@ -1,19 +1,49 @@
-import os, time, random, asyncio, base64
+import os, time, random, asyncio, base64, signal, sys
 from urllib.parse import urlparse, parse_qs
 from solver import solve
 from playwright.async_api import async_playwright
 
-os.environ["PLAYWRIGHT_NODEJS_PATH"] = "/data/data/com.termux/files/usr/bin/node"
-os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "0"
+# ─── ENV DETECTION ────────────────────────────────────────────
+IS_TERMUX = "com.termux" in os.environ.get("PREFIX", "")
+if IS_TERMUX:
+    os.environ.setdefault("PLAYWRIGHT_NODEJS_PATH",
+                          "/data/data/com.termux/files/usr/bin/node")
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")
 
 SITE = "https://teaserfast.ru"
 CK   = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookies.txt")
-CHROMIUM_PATH = "/data/data/com.termux/files/usr/bin/chromium-browser"
 
-API_FETCH_TIMEOUT_MS = 30000
+CHROMIUM_PATH = None
+if IS_TERMUX:
+    p = "/data/data/com.termux/files/usr/bin/chromium-browser"
+    if os.path.exists(p):
+        CHROMIUM_PATH = p
+
+# ─── CONFIG ───────────────────────────────────────────────────
+MAX_RUNTIME            = int(os.environ.get("MAX_RUNTIME", "0"))  # 0 = infinite
+API_FETCH_TIMEOUT_MS   = 30000
 DEFAULT_GET_TIMEOUT_MS = 30000
 
+START_TIME = time.time()
 
+def elapsed_s(): return time.time() - START_TIME
+def time_up():   return MAX_RUNTIME > 0 and elapsed_s() >= MAX_RUNTIME
+
+# ─── COOKIE ───────────────────────────────────────────────────
+def load_cookie_string():
+    env = os.environ.get("TEASERFAST_COOKIE", "").strip()
+    if env:
+        print("[init] cookie ← env TEASERFAST_COOKIE", flush=True)
+        return env
+    if os.path.exists(CK):
+        raw = open(CK).read().strip()
+        if raw:
+            print(f"[init] cookie ← {CK}", flush=True)
+            return raw
+    return ""
+
+
+# ─── API VIA FETCH (browser context) ──────────────────────────
 async def api(page, path, data, timeout_ms=API_FETCH_TIMEOUT_MS, retries=3):
     for attempt in range(retries):
         try:
@@ -58,6 +88,7 @@ async def api(page, path, data, timeout_ms=API_FETCH_TIMEOUT_MS, retries=3):
     return {"status": 0, "json": None, "text": "retries exhausted", "aborted": True}
 
 
+# ─── CAPTCHA ──────────────────────────────────────────────────
 async def solve_captcha(page):
     for attempt in range(3):
         print(f"[captcha] attempt #{attempt+1}", flush=True)
@@ -88,18 +119,20 @@ async def solve_captcha(page):
         }""")
 
         img_src = await page.evaluate(
-            "() => { const i = document.getElementById('captcha_img'); return i ? i.src : null; }")
+            "() => { const i = document.getElementById('captcha_img'); "
+            "return i ? i.src : null; }")
         if not img_src:
             print("[captcha] no img src", flush=True); return False
 
         try:
             img_b64 = await page.evaluate("""async (src) => {
-                const res = await fetch(src, {credentials: 'include'});
+                const res  = await fetch(src, {credentials: 'include'});
                 const blob = await res.blob();
-                const buf = await blob.arrayBuffer();
+                const buf  = await blob.arrayBuffer();
                 const bytes = new Uint8Array(buf);
                 let bin = '';
-                for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+                for (let i = 0; i < bytes.length; i++)
+                    bin += String.fromCharCode(bytes[i]);
                 return btoa(bin);
             }""", img_src)
             img_bytes = base64.b64decode(img_b64)
@@ -151,8 +184,10 @@ async def solve_captcha(page):
         print(f"[captcha] token ok ({len(token)} chars)", flush=True)
 
         fields.update({
-            "captha_r": f"{x}:{y}", "js_on": str(time.localtime().tm_year),
-            "submit_captha": "submit", "captha_rc": token,
+            "captha_r": f"{x}:{y}",
+            "js_on": str(time.localtime().tm_year),
+            "submit_captha": "submit",
+            "captha_rc": token,
         })
 
         result_text = await page.evaluate("""async (fields) => {
@@ -179,10 +214,17 @@ async def solve_captcha(page):
     return False
 
 
+# ─── MAIN ─────────────────────────────────────────────────────
 async def main():
+    cookie_str = load_cookie_string()
+    if not cookie_str:
+        print("[init] ❌ cookie kosong — set secret TEASERFAST_COOKIE "
+              "atau buat cookies.txt lokal", flush=True)
+        return 2
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(
-            executable_path=CHROMIUM_PATH if os.path.exists(CHROMIUM_PATH) else None,
+            executable_path=CHROMIUM_PATH,
             headless=True,
             args=[
                 '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
@@ -199,74 +241,95 @@ async def main():
             locale="ru-RU",
         )
 
-        if os.path.exists(CK):
-            raw = open(CK).read().strip()
-            cookies = []
-            for part in raw.split("; "):
-                if "=" in part:
-                    n, v = part.split("=", 1)
-                    cookies.append({"name": n.strip(), "value": v.strip(),
-                                    "domain": ".teaserfast.ru", "path": "/"})
-            if cookies:
-                await context.add_cookies(cookies)
-                print(f"[init] {len(cookies)} cookies dimuat", flush=True)
-        else:
-            print("[init] cookies.txt tidak ada", flush=True)
-            await browser.close(); return
+        cookies = []
+        for part in cookie_str.split("; "):
+            if "=" in part:
+                n, v = part.split("=", 1)
+                cookies.append({
+                    "name": n.strip(), "value": v.strip(),
+                    "domain": ".teaserfast.ru", "path": "/",
+                })
+        if cookies:
+            await context.add_cookies(cookies)
+            print(f"[init] {len(cookies)} cookies loaded", flush=True)
 
         page = await context.new_page()
         try:
-            await page.goto(f"{SITE}/", wait_until="domcontentloaded", timeout=30000)
+            await page.goto(f"{SITE}/", wait_until="domcontentloaded",
+                            timeout=30000)
         except Exception as e:
             print(f"[init] nav err: {e}", flush=True)
 
+        # cek akun
         acc = await api(page, "/extn/account/", {"extension": "1"})
-        aj = acc.get("json") or {}
+        aj  = acc.get("json") or {}
         if not aj.get("success"):
-            print(f"[login] ❌ session invalid: {acc.get('text','')[:200]}", flush=True)
-            await browser.close(); return
+            print(f"[login] ❌ session invalid: "
+                  f"{acc.get('text','')[:200]}", flush=True)
+            await browser.close()
+            return 3
 
         print(f"[login] {aj.get('username')} | balance: {aj.get('balance')} | "
               f"today: {aj.get('earntoday')}", flush=True)
 
+        # ─── LOOP ─────────────────────────────────────────────
         consecutive_fail = 0
         error_count      = 0
         last_activity    = time.time()
-        print("[loop] mulai...", flush=True)
+        print(f"[loop] mulai (MAX_RUNTIME={MAX_RUNTIME}s)", flush=True)
 
         while True:
-            t0 = time.time()
+            if time_up():
+                print(f"[loop] ⏱ MAX_RUNTIME tercapai "
+                      f"({elapsed_s():.0f}s) → exit", flush=True)
+                break
+
+            t0   = time.time()
             resp = await api(page, "/extn/get/",
-                             {"extension": "1", "version": "124", "get": "submit"})
+                             {"extension": "1", "version": "124",
+                              "get": "submit"})
             get_dt = time.time() - t0
             r = resp.get("json") or {}
 
             if not r:
                 consecutive_fail += 1
                 if consecutive_fail >= 5:
-                    print("[loop] 5x fail → stop", flush=True); break
+                    print("[loop] 5x fail → stop", flush=True)
+                    await browser.close()
+                    return 4
                 await asyncio.sleep(5); continue
             consecutive_fail = 0
 
             if r.get("error"):
                 if not r.get("time_out"):
-                    print(f"[loop] fatal: {r}", flush=True); break
+                    print(f"[loop] fatal: {r}", flush=True)
+                    await browser.close()
+                    return 5
                 error_count += 1
                 wait = r["time_out"] / 1000
                 idle = time.time() - last_activity
                 if error_count == 1 or error_count % 10 == 0:
-                    print(f"[loop] idle {wait:.0f}s (get {get_dt:.1f}s)", flush=True)
+                    print(f"[loop] idle {wait:.0f}s "
+                          f"(get {get_dt:.1f}s)", flush=True)
                 if idle > 1200:
-                    print("[loop] idle > 20m → stop", flush=True); break
-                await asyncio.sleep(wait)
+                    print("[loop] idle > 20m → stop", flush=True)
+                    break
+                sleep_s = wait
+                if MAX_RUNTIME > 0:
+                    remaining = MAX_RUNTIME - elapsed_s()
+                    if remaining <= 0: break
+                    sleep_s = min(sleep_s, remaining)
+                await asyncio.sleep(sleep_s)
                 continue
 
             error_count = 0
-            cycle_t0 = time.time()
+            cycle_t0    = time.time()
 
             if r.get("captcha"):
                 if not await solve_captcha(page):
-                    print("[loop] captcha fail → stop", flush=True); break
+                    print("[loop] captcha fail → stop", flush=True)
+                    await browser.close()
+                    return 6
                 last_activity = time.time()
                 continue
 
@@ -275,7 +338,8 @@ async def main():
                 await asyncio.sleep(timer_val + random.uniform(1, 3))
                 st = await api(page, "/extn/status/", {"hash": r["hash"]})
                 print(f"[teaser] {r.get('tfid')} → {st.get('json')} "
-                      f"(get {get_dt:.1f}s, cycle {time.time()-cycle_t0:.1f}s)", flush=True)
+                      f"(get {get_dt:.1f}s, "
+                      f"cycle {time.time()-cycle_t0:.1f}s)", flush=True)
                 last_activity = time.time()
 
             elif r.get("popup"):
@@ -288,18 +352,33 @@ async def main():
                     ch = await api(page, "/extn/popup-check/",
                                    {"hash": pj.get("hash", "")})
                     print(f"[popup] → {ch.get('json')} "
-                          f"(get {get_dt:.1f}s, cycle {time.time()-cycle_t0:.1f}s)", flush=True)
+                          f"(get {get_dt:.1f}s, "
+                          f"cycle {time.time()-cycle_t0:.1f}s)", flush=True)
                 last_activity = time.time()
 
-            # FIX: 0 → 0, missing → 30000
+            # FIX: time_out=0 → jangan tidur 30 detik
             wait_ms = r.get("time_out", DEFAULT_GET_TIMEOUT_MS)
             if wait_ms is None:
                 wait_ms = DEFAULT_GET_TIMEOUT_MS
             if wait_ms > 0:
-                await asyncio.sleep(wait_ms / 1000)
+                sleep_s = wait_ms / 1000
+                if MAX_RUNTIME > 0:
+                    remaining = MAX_RUNTIME - elapsed_s()
+                    if remaining <= 0: break
+                    sleep_s = min(sleep_s, remaining)
+                await asyncio.sleep(sleep_s)
 
         await browser.close()
+    return 0
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    def _sigterm(signum, frame):
+        print("[signal] SIGTERM → exit", flush=True)
+        raise SystemExit(143)
+    signal.signal(signal.SIGTERM, _sigterm)
+
+    try:
+        sys.exit(asyncio.run(main()) or 0)
+    except KeyboardInterrupt:
+        sys.exit(130)
