@@ -1,13 +1,113 @@
-- name: Cache OCR models
-  uses: actions/cache@v4
-  with:
-    path: |
-      ~/.EasyOCR
-      ~/.cache/torch
-    key: ocr-models-${{ runner.os }}-v1
-    restore-keys: |
-      ocr-models-${{ runner.os }}-
+name: Teaserfast Bot
 
-- name: Pre-download EasyOCR models
-  run: |
-    python -c "import easyocr; easyocr.Reader(['ru','en'], gpu=False); print('EasyOCR models ready')"
+on:
+  schedule:
+    # 3× per hari, jeda 6 jam: 00:00, 06:00, 12:00 UTC (07:00/13:00/19:00 WIB)
+    # kalau mau 4×/hari setiap 6 jam: ganti jadi '0 */6 * * *'
+    - cron: '0 0,6,12 * * *'
+  workflow_dispatch:
+
+# Cegah overlap — kalau run sebelumnya masih jalan, yang baru antri
+concurrency:
+  group: teaserfast-bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355            # 5j55m — safety cap job (bot berhenti sendiri 5j45m)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: teaserfast/requirements.txt
+
+      # ── Cache Playwright Chromium ──────────────────────────
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('teaserfast/requirements.txt') }}
+          restore-keys: |
+            ms-playwright-${{ runner.os }}-
+
+      # ── Cache model EasyOCR (Cyrillic + Latin, ~100MB) ────
+      - name: Cache EasyOCR models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.EasyOCR
+            ~/.cache/torch
+          key: easyocr-models-${{ runner.os }}-v1
+          restore-keys: |
+            easyocr-models-${{ runner.os }}-
+
+      # ── Cache model RapidOCR (PP-OCRv4/v5 bundled di wheel) ─
+      # RapidOCR men-download model saat pertama kali dipakai kalau
+      # tidak bundled di wheel — cache ini mencegah re-download.
+      - name: Cache RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/rapidocr
+            ~/.rapidocr
+          key: rapidocr-models-${{ runner.os }}-${{ hashFiles('teaserfast/requirements.txt') }}
+          restore-keys: |
+            rapidocr-models-${{ runner.os }}-
+
+      # ── Install Python deps ────────────────────────────────
+      - name: Install Python deps
+        run: pip install -r teaserfast/requirements.txt
+
+      # ── Install Chromium + system libs ─────────────────────
+      - name: Install Chromium + system libs
+        run: playwright install --with-deps chromium
+
+      # ── Pre-download EasyOCR models (cache miss saja) ──────
+      - name: Pre-download EasyOCR models
+        run: |
+          python -c "import easyocr; easyocr.Reader(['ru','en'], gpu=False); print('[init] EasyOCR models ready')"
+
+      # ── Pre-warm RapidOCR (cache miss saja) ────────────────
+      - name: Pre-warm RapidOCR
+        run: |
+          python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR(); print('[init] RapidOCR ready')"
+
+      # ── Jalankan bot ───────────────────────────────────────
+      - name: Run bot
+        working-directory: teaserfast
+        env:
+          TEASERFAST_COOKIE: ${{ secrets.TEASERFAST_COOKIE }}
+          MAX_RUNTIME: "20700"          # 5j45m — bot berhenti sendiri sebelum cron berikutnya
+        run: python bot.py
+
+      # ── Upload debug artifacts kalau gagal ─────────────────
+      - name: Upload debug artifacts (kalau gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-${{ github.run_id }}
+          path: |
+            teaserfast/debug_output/
+            teaserfast/cap_*.jpg
+          retention-days: 3
+          if-no-files-found: ignore
+
+      # ── Upload debug artifacts kalau berhasil tapi ada captcha ─
+      # (opsional — komentari kalau tidak perlu)
+      - name: Upload debug artifacts (kalau sukses, 1 sample)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-${{ github.run_id }}
+          path: |
+            teaserfast/debug_output/01_mask_*.jpg
+            teaserfast/cap_*.jpg
+          retention-days: 1
+          if-no-files-found: ignore
