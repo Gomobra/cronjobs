@@ -2,9 +2,9 @@ name: Teaserfast Bot
 
 on:
   schedule:
-    # 3× per hari, jeda 6 jam: 00:00, 06:00, 12:00 UTC (07:00/13:00/19:00 WIB)
-    # kalau mau 4×/hari setiap 6 jam: ganti jadi '0 */6 * * *'
-    - cron: '0 0,6,12 * * *'
+    # Level 1B: 4× per hari, jeda 6 jam — coverage ~22 jam/hari
+    # 00:00, 06:00, 12:00, 18:00 UTC (07:00, 13:00, 19:00, 01:00 WIB)
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 355            # 5j55m — safety cap job
+    timeout-minutes: 340            # 5j40m — safety cap job (bot stop 5j30m)
 
     steps:
       - name: Checkout
@@ -82,7 +82,8 @@ jobs:
         working-directory: teaserfast
         env:
           TEASERFAST_COOKIE: ${{ secrets.TEASERFAST_COOKIE }}
-          MAX_RUNTIME: "20700"          # 5j45m — bot berhenti sendiri sebelum cron berikutnya
+          MAX_RUNTIME: "19800"          # Level 1B: 5j30m (was 20700)
+          MAX_WAIT_MS: "300000"         # Level 2: cap time_out ke 5 menit
         run: python bot.py
 
       # ── Upload debug artifacts kalau gagal ─────────────────
