@@ -20,9 +20,14 @@ if IS_TERMUX:
         CHROMIUM_PATH = p
 
 # ─── CONFIG ───────────────────────────────────────────────────
-MAX_RUNTIME            = int(os.environ.get("MAX_RUNTIME", "0"))  # 0 = infinite
+MAX_RUNTIME            = int(os.environ.get("MAX_RUNTIME", "0"))       # 0 = infinite
 API_FETCH_TIMEOUT_MS   = 30000
 DEFAULT_GET_TIMEOUT_MS = 30000
+MAX_WAIT_MS            = int(os.environ.get("MAX_WAIT_MS", "0"))       # 0 = honor full time_out
+
+# Jitter timer — Level 1A: kecilkan jitter supaya claim lebih cepat
+JITTER_MIN = 0.2
+JITTER_MAX = 0.6
 
 START_TIME = time.time()
 
@@ -141,11 +146,14 @@ async def solve_captcha(page):
             await asyncio.sleep(3); continue
 
         open(f"cap_{attempt}.jpg", "wb").write(img_bytes)
+
+        t_solve = time.time()
         pt = solve(img_bytes)
+        solve_dt = time.time() - t_solve
         if not pt:
-            print("[captcha] solver gagal", flush=True); continue
+            print(f"[captcha] solver gagal ({solve_dt:.1f}s)", flush=True); continue
         x, y = pt
-        print(f"[captcha] coord ({x},{y})", flush=True)
+        print(f"[captcha] coord ({x},{y}) solved in {solve_dt:.1f}s", flush=True)
 
         sitekey = await page.evaluate("""() => {
             const m = document.documentElement.innerHTML.match(
@@ -276,7 +284,8 @@ async def main():
         consecutive_fail = 0
         error_count      = 0
         last_activity    = time.time()
-        print(f"[loop] mulai (MAX_RUNTIME={MAX_RUNTIME}s)", flush=True)
+        print(f"[loop] mulai (MAX_RUNTIME={MAX_RUNTIME}s, MAX_WAIT_MS={MAX_WAIT_MS}ms)",
+              flush=True)
 
         while True:
             if time_up():
@@ -309,11 +318,19 @@ async def main():
                 wait = r["time_out"] / 1000
                 idle = time.time() - last_activity
                 if error_count == 1 or error_count % 10 == 0:
-                    print(f"[loop] idle {wait:.0f}s "
-                          f"(get {get_dt:.1f}s)", flush=True)
+                    print(f"[loop] error_wait={wait:.0f}s get={get_dt:.1f}s",
+                          flush=True)
                 if idle > 1200:
                     print("[loop] idle > 20m → stop", flush=True)
                     break
+
+                # Level 2: cap time_out kalau MAX_WAIT_MS diset
+                wait_ms = r["time_out"]
+                if MAX_WAIT_MS > 0 and wait_ms > MAX_WAIT_MS:
+                    print(f"[loop] cap time_out {wait_ms}ms → {MAX_WAIT_MS}ms",
+                          flush=True)
+                    wait = MAX_WAIT_MS / 1000
+
                 sleep_s = wait
                 if MAX_RUNTIME > 0:
                     remaining = MAX_RUNTIME - elapsed_s()
@@ -323,7 +340,6 @@ async def main():
                 continue
 
             error_count = 0
-            cycle_t0    = time.time()
 
             if r.get("captcha"):
                 if not await solve_captcha(page):
@@ -334,32 +350,44 @@ async def main():
                 continue
 
             if r.get("teaser"):
+                t_claim = time.time()
                 timer_val = float(r.get("timer", 5))
-                await asyncio.sleep(timer_val + random.uniform(1, 3))
+                await asyncio.sleep(timer_val + random.uniform(JITTER_MIN, JITTER_MAX))
                 st = await api(page, "/extn/status/", {"hash": r["hash"]})
-                print(f"[teaser] {r.get('tfid')} → {st.get('json')} "
-                      f"(get {get_dt:.1f}s, "
-                      f"cycle {time.time()-cycle_t0:.1f}s)", flush=True)
+                earn = (st.get("json") or {}).get("earn", "?")
+                print(f"[teaser] earn={earn} get={get_dt:.1f}s "
+                      f"timer={timer_val:.0f}s claim={time.time()-t_claim:.1f}s",
+                      flush=True)
                 last_activity = time.time()
 
             elif r.get("popup"):
                 q = parse_qs(urlparse(r["url"]).query)
                 if "tzpha" in q:
+                    t_claim = time.time()
                     pr = await api(page, "/extn/popup/",
                                    {"hash": q["tzpha"][0], "popup": "submit"})
                     pj = pr.get("json") or {}
-                    await asyncio.sleep(float(pj.get("timer", 5)))
+                    timer_val = float(pj.get("timer", 5))
+                    await asyncio.sleep(timer_val + random.uniform(JITTER_MIN, JITTER_MAX))
                     ch = await api(page, "/extn/popup-check/",
                                    {"hash": pj.get("hash", "")})
-                    print(f"[popup] → {ch.get('json')} "
-                          f"(get {get_dt:.1f}s, "
-                          f"cycle {time.time()-cycle_t0:.1f}s)", flush=True)
+                    earn = (ch.get("json") or {}).get("earn", "?")
+                    print(f"[popup] earn={earn} get={get_dt:.1f}s "
+                          f"timer={timer_val:.0f}s claim={time.time()-t_claim:.1f}s",
+                          flush=True)
                 last_activity = time.time()
 
             # FIX: time_out=0 → jangan tidur 30 detik
             wait_ms = r.get("time_out", DEFAULT_GET_TIMEOUT_MS)
             if wait_ms is None:
                 wait_ms = DEFAULT_GET_TIMEOUT_MS
+
+            # Level 2: cap time_out kalau MAX_WAIT_MS diset
+            if MAX_WAIT_MS > 0 and wait_ms > MAX_WAIT_MS:
+                print(f"[loop] cap post-claim time_out {wait_ms}ms → "
+                      f"{MAX_WAIT_MS}ms", flush=True)
+                wait_ms = MAX_WAIT_MS
+
             if wait_ms > 0:
                 sleep_s = wait_ms / 1000
                 if MAX_RUNTIME > 0:
