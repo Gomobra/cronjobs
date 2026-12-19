@@ -1,0 +1,114 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+from playwright.async_api import async_playwright
+
+COOKIES_FILE = Path(__file__).parent / "cookies.json"
+
+# Mobile UA — samain dengan UA waktu lu export cookie
+# (cookie cf_clearance terikat ke UA, kalau beda → Cloudflare tolak)
+USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
+)
+
+# ============================================================
+# DAFTAR ENDPOINT YANG MAU DIKLAIM OTOMATIS
+# ------------------------------------------------------------
+# Isi sendiri dari DevTools (lihat panduan di bawah).
+# Format: (nama, method, url, payload_dict_atau_None)
+# ============================================================
+ENDPOINTS = [
+    # ("daily_bonus", "POST", "https://rollercoin.com/api/v1/rewards/daily", {}),
+    # ("spin_wheel",  "POST", "https://rollercoin.com/api/v1/wheel/spin",  {}),
+    # ("event_claim", "POST", "https://rollercoin.com/api/v1/events/claim", {}),
+]
+
+
+async def call_endpoint(page, name, method, url, payload):
+    """Panggil endpoint lewat fetch di dalam konteks browser (biar cookie + CF ikut)."""
+    result = await page.evaluate(
+        """async ({ url, method, payload }) => {
+            try {
+                const opts = {
+                    method,
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                };
+                if (method === 'POST' && payload) {
+                    opts.body = JSON.stringify(payload);
+                }
+                const r = await fetch(url, opts);
+                return { status: r.status, text: await r.text() };
+            } catch (e) {
+                return { status: 0, text: String(e) };
+            }
+        }""",
+        {"url": url, "method": method, "payload": payload},
+    )
+    status = result["status"]
+    body = result["text"][:300]
+    mark = "✅" if status in (200, 201) else "⚠️"
+    print(f"{mark} [{name}] status={status} body={body}")
+
+
+async def main():
+    if not COOKIES_FILE.exists():
+        print(f"[-] File {COOKIES_FILE} tidak ditemukan.")
+        sys.exit(1)
+
+    cookies = json.loads(COOKIES_FILE.read_text())
+    print(f"[*] Loaded {len(cookies)} cookies dari {COOKIES_FILE.name}")
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+        )
+        context = await browser.new_context(
+            user_agent=USER_AGENT,
+            viewport={"width": 412, "height": 915},
+            locale="id-ID",
+            timezone_id="Asia/Jakarta",
+        )
+        await context.add_cookies(cookies)
+
+        page = await context.new_page()
+
+        print("[*] Buka rollercoin.com/game ...")
+        try:
+            await page.goto(
+                "https://rollercoin.com/game",
+                wait_until="networkidle",
+                timeout=90_000,
+            )
+        except Exception as e:
+            print(f"[-] Gagal buka: {e}")
+            await browser.close()
+            sys.exit(1)
+
+        # Cek apakah masih login
+        if "/sign-in" in page.url:
+            print("[-] Cookie expired / tidak valid. Re-export cookies.json dari browser.")
+            await browser.close()
+            sys.exit(1)
+
+        print(f"[+] Login OK. URL: {page.url}")
+
+        # Kasih jeda biar semua request inisial selesai (token CSRF, dll)
+        await page.wait_for_timeout(3000)
+
+        if not ENDPOINTS:
+            print("[!] Daftar ENDPOINTS masih kosong. Isi dulu dari DevTools.")
+        else:
+            for name, method, url, payload in ENDPOINTS:
+                await call_endpoint(page, name, method, url, payload)
+                await page.wait_for_timeout(1000)  # jeda antar request
+
+        await browser.close()
+        print("[*] Selesai.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
