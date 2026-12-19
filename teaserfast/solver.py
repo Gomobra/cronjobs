@@ -169,20 +169,19 @@ def read_target(img):
     return None
 
 
-# ─── BODY PREPROCESSING (V4 — TIDAK MENIPISKAN ANGKA) ─────────
+# ─── BODY PREPROCESSING ───────────────────────────────────────
 def _build_body_mask(body_rgb):
     """
     v4:
     - Semua piksel yang BUKAN putih murni jadi kandidat angka
-      (menangkap angka abu-abu pucat / pastel yang sebelumnya hilang)
-    - Garis tipis dibuang via Hough, tapi hanya jika warnanya benar-benar
+      (menangkap angka abu-abu pucat / pastel)
+    - Garis tipis dibuang via Hough, hanya jika warnanya benar-benar
       line-like (S sangat rendah, V mid). Angka abu-abu tetap aman.
+    - HoughLinesP return shape handled: (N,1,4) maupun (N,4)
     """
     hsv = cv2.cvtColor(body_rgb, cv2.COLOR_RGB2HSV)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
 
-    # Latar belakang captcha = putih murni (S~0, V~255)
-    # Selain itu = kandidat angka (termasuk abu-abu pucat V 190-250, S 5-30)
     is_white = (S <= 5) & (V >= 250)
     raw_mask = (~is_white).astype(np.uint8)
 
@@ -192,16 +191,14 @@ def _build_body_mask(body_rgb):
     lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=80,
                             minLineLength=max(40, body_rgb.shape[1] // 8),
                             maxLineGap=8)
-    if lines is not None:
+    if lines is not None and len(lines) > 0:
         line_mask = np.zeros_like(raw_mask)
-        for l in lines:
-            x1, y1, x2, y2 = l[0]
+        # Handle shape (N,1,4) maupun (N,4) — reshape paksa jadi (N,4)
+        for l in lines.reshape(-1, 4):
+            x1, y1, x2, y2 = int(l[0]), int(l[1]), int(l[2]), int(l[3])
             cv2.line(line_mask, (x1, y1), (x2, y2), 1, thickness=2)
 
-        # Hanya buang piksel yang benar-benar line-like:
-        # sangat low-saturation + mid-brightness (khas garis abu-abu).
-        # Angka abu-abu pucat punya S~5-15 & V~190-230 — sebagian lolos
-        # kriteria ini, jadi kita persempit lagi dengan V<240.
+        # Hanya buang piksel yang benar-benar line-like
         line_like = (S < 25) & (V > 130) & (V < 248)
         line_to_remove = (line_mask > 0) & line_like
         raw_mask[line_to_remove] = 0
@@ -250,7 +247,6 @@ def _color_layers(body_rgb, mask, hsv, max_layers=16):
         layer_mask = np.zeros(mask.shape, dtype=np.uint8)
         layer_mask[ys[sel], xs[sel]] = 1
 
-        # Dilasi 1px lalu interseksi dengan mask asli supaya tepi tetap utuh
         layer_mask = cv2.dilate(layer_mask, kernel_dil, iterations=1)
         layer_mask = layer_mask & mask
 
@@ -489,11 +485,9 @@ def find_target_in_body(working_img, target, deadline):
             log(f"[layer {layer_idx}] box=({x0},{y0},{x1},{y1}) digits='{top_digits}' score={top_score:.2f}")
 
             # v4 FIX: cek SEMUA OCR result, bukan cuma top-1
-            found_here = False
             for digits, score in ocr_res:
                 if target not in digits:
                     continue
-                # Ditemukan! hitung koordinat pakai projection split
                 crop_np = np.array(layer_canvas[y0:y1, x0:x1])
                 bin_crop = (crop_np.min(axis=2) < 230).astype(np.uint8)
                 sub_boxes = _split_region_digits(bin_crop, len(digits))
@@ -510,7 +504,6 @@ def find_target_in_body(working_img, target, deadline):
                 if best_match is None or score > best_match["confidence"]:
                     best_match = cand
                     log(f"  ✓ candidate {target} @ ({cx:.0f},{cy:.0f}) split={split_m} score={score:.2f}")
-                found_here = True
                 break
 
         # Gabungkan box 1 digit bertetangga (kalau belum nemu)
