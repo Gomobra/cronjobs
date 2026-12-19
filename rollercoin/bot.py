@@ -1,13 +1,12 @@
 import asyncio
-import json
 import sys
 from pathlib import Path
 from playwright.async_api import async_playwright
 
-COOKIES_FILE = Path(__file__).parent / "cookies.json"
+COOKIES_FILE = Path(__file__).parent / "cookies.txt"
 
 # Mobile UA — samain dengan UA waktu lu export cookie
-# (cookie cf_clearance terikat ke UA, kalau beda → Cloudflare tolak)
+# (cf_clearance terikat ke UA, kalau beda → Cloudflare tolak)
 USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
@@ -15,8 +14,7 @@ USER_AGENT = (
 
 # ============================================================
 # DAFTAR ENDPOINT YANG MAU DIKLAIM OTOMATIS
-# ------------------------------------------------------------
-# Isi sendiri dari DevTools (lihat panduan di bawah).
+# Isi sendiri dari DevTools (F12 → Network → Fetch/XHR)
 # Format: (nama, method, url, payload_dict_atau_None)
 # ============================================================
 ENDPOINTS = [
@@ -26,8 +24,29 @@ ENDPOINTS = [
 ]
 
 
+def load_cookies_from_txt(path: Path):
+    """Parse raw cookie string: name=value; name=value; ..."""
+    text = path.read_text(encoding="utf-8").strip()
+    cookies = []
+    for part in text.split(";"):
+        part = part.strip()
+        if "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        cookies.append({
+            "name": name.strip(),
+            "value": value.strip(),
+            "domain": ".rollercoin.com",
+            "path": "/",
+            "secure": True,
+            "httpOnly": False,
+            "sameSite": "None",
+        })
+    return cookies
+
+
 async def call_endpoint(page, name, method, url, payload):
-    """Panggil endpoint lewat fetch di dalam konteks browser (biar cookie + CF ikut)."""
+    """Panggil endpoint lewat fetch di dalam konteks browser."""
     result = await page.evaluate(
         """async ({ url, method, payload }) => {
             try {
@@ -58,13 +77,16 @@ async def main():
         print(f"[-] File {COOKIES_FILE} tidak ditemukan.")
         sys.exit(1)
 
-    cookies = json.loads(COOKIES_FILE.read_text())
+    cookies = load_cookies_from_txt(COOKIES_FILE)
     print(f"[*] Loaded {len(cookies)} cookies dari {COOKIES_FILE.name}")
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
             headless=True,
-            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+            args=[
+                "--no-sandbox",
+                "--disable-blink-features=AutomationControlled",
+            ],
         )
         context = await browser.new_context(
             user_agent=USER_AGENT,
@@ -90,13 +112,13 @@ async def main():
 
         # Cek apakah masih login
         if "/sign-in" in page.url:
-            print("[-] Cookie expired / tidak valid. Re-export cookies.json dari browser.")
+            print("[-] Cookie expired / tidak valid. Re-export cookies.txt dari browser.")
             await browser.close()
             sys.exit(1)
 
         print(f"[+] Login OK. URL: {page.url}")
 
-        # Kasih jeda biar semua request inisial selesai (token CSRF, dll)
+        # Kasih jeda biar request inisial selesai (token CSRF, dll)
         await page.wait_for_timeout(3000)
 
         if not ENDPOINTS:
