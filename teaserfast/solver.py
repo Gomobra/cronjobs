@@ -169,46 +169,44 @@ def read_target(img):
     return None
 
 
-# ─── BODY PREPROCESSING (TIDAK MENIPISKAN ANGKA) ──────────────
+# ─── BODY PREPROCESSING (V4 — TIDAK MENIPISKAN ANGKA) ─────────
 def _build_body_mask(body_rgb):
     """
-    Pertahankan semua piksel angka:
-    - Berwarna (S > 15) dengan V < 252
-    - Gelap (V < 190) — longgar, supaya angka abu-abu/hitam tipis tetap masuk
-    Garis abu-abu tipis panjang dibuang terpisah tanpa MORPH_OPEN pada angka.
+    v4:
+    - Semua piksel yang BUKAN putih murni jadi kandidat angka
+      (menangkap angka abu-abu pucat / pastel yang sebelumnya hilang)
+    - Garis tipis dibuang via Hough, tapi hanya jika warnanya benar-benar
+      line-like (S sangat rendah, V mid). Angka abu-abu tetap aman.
     """
     hsv = cv2.cvtColor(body_rgb, cv2.COLOR_RGB2HSV)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
 
-    colored = (S > 15) & (V < 252)
-    dark    = (V < 190)
-    raw_mask = (colored | dark).astype(np.uint8)
+    # Latar belakang captcha = putih murni (S~0, V~255)
+    # Selain itu = kandidat angka (termasuk abu-abu pucat V 190-250, S 5-30)
+    is_white = (S <= 5) & (V >= 250)
+    raw_mask = (~is_white).astype(np.uint8)
 
-    # Buang background putih murni
-    white = (S <= 10) & (V >= 245)
-    raw_mask[white] = 0
-
-    # Buang garis tipis panjang TANPA mengikis angka:
-    # deteksi komponen memanjang tipis pada low-sat mid-bright, atau garis lurus via Hough
-    line_mask = np.zeros_like(raw_mask)
+    # Buang garis tipis panjang via Hough
     gray = cv2.cvtColor(body_rgb, cv2.COLOR_RGB2GRAY)
     edges = cv2.Canny(gray, 50, 150, apertureSize=3)
     lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=80,
                             minLineLength=max(40, body_rgb.shape[1] // 8),
                             maxLineGap=8)
     if lines is not None:
+        line_mask = np.zeros_like(raw_mask)
         for l in lines:
             x1, y1, x2, y2 = l[0]
-            # hanya garis yang tipis (piksel di sekitar garis low saturation)
-            cv2.line(line_mask, (x1, y1), (x2, y2), 1, thickness=3)
+            cv2.line(line_mask, (x1, y1), (x2, y2), 1, thickness=2)
 
-    # hapus garis hanya jika piksel garis tersebut low saturation (bukan angka berwarna)
-    low_sat = (S < 35) & (V > 120)
-    line_to_remove = (line_mask > 0) & low_sat
-    raw_mask[line_to_remove] = 0
+        # Hanya buang piksel yang benar-benar line-like:
+        # sangat low-saturation + mid-brightness (khas garis abu-abu).
+        # Angka abu-abu pucat punya S~5-15 & V~190-230 — sebagian lolos
+        # kriteria ini, jadi kita persempit lagi dengan V<240.
+        line_like = (S < 25) & (V > 130) & (V < 248)
+        line_to_remove = (line_mask > 0) & line_like
+        raw_mask[line_to_remove] = 0
 
-    # Bersihkan noise terisolasi dengan median kecil? Jangan erosikan angka.
-    # Cukup buang komponen area sangat kecil (<12 px)
+    # Buang noise kecil terisolasi
     num, labels, stats, _ = cv2.connectedComponentsWithStats(raw_mask)
     clean = np.zeros_like(raw_mask)
     for i in range(1, num):
@@ -219,10 +217,6 @@ def _build_body_mask(body_rgb):
 
 
 def _color_layers(body_rgb, mask, hsv, max_layers=16):
-    """
-    Layer warna berbasis piksel, tapi gambar ulang menggunakan RGB asli
-    dan mask yang di-dilasi 1px supaya tepi anti-alias angka tidak terpotong.
-    """
     Hch = hsv[:, :, 0].astype(np.float32)
     S   = hsv[:, :, 1].astype(np.float32)
     V   = hsv[:, :, 2].astype(np.float32)
@@ -263,7 +257,6 @@ def _color_layers(body_rgb, mask, hsv, max_layers=16):
         if layer_mask.sum() < 40:
             continue
 
-        # Canvas putih dengan piksel RGB asli (termasuk anti-alias)
         canvas = np.full_like(body_rgb, 255)
         canvas[layer_mask > 0] = body_rgb[layer_mask > 0]
         layers.append((layer_mask, canvas))
@@ -398,7 +391,7 @@ def _ocr_digits_from_crop(crop_rgb, deadline=None):
         if OCR_AVAILABLE:
             for it in _rapid_full(img):
                 digits = "".join(re.findall(r'\d', it["text"]))
-                if digits:  # terima 1 digit juga untuk box kecil
+                if digits:
                     results.append((digits, it["score"]))
 
         if EASY_AVAILABLE and ang == 0:
@@ -431,7 +424,7 @@ def find_target_in_body(working_img, target, deadline):
     boxes_tried = 0
     boxes_hit = 0
 
-    # 1) Coba whole-body OCR dulu (paling cepat & tidak memecah angka)
+    # 1) Whole-body OCR dulu
     if OCR_AVAILABLE and time.time() < deadline:
         clean_rgb = np.full_like(body_rgb, 255)
         clean_rgb[mask > 0] = body_rgb[mask > 0]
@@ -456,7 +449,7 @@ def find_target_in_body(working_img, target, deadline):
         if time.time() > deadline or boxes_tried >= MAX_BOXES_TOTAL:
             break
 
-        # OCR whole layer dulu (angka yang warna sama semua langsung ketemu utuh)
+        # OCR whole layer dulu
         if OCR_AVAILABLE:
             for it in _rapid_full(np.array(layer_canvas)):
                 text = it["text"]; digits = "".join(re.findall(r'\d', text))
@@ -476,7 +469,6 @@ def find_target_in_body(working_img, target, deadline):
                 _group_components(layer_mask, (15, 15))
         boxes = _dedupe_boxes(boxes, thresh=0.5)
 
-        # Simpan hasil per box untuk menggabungkan box 1 digit tetangga
         box_digits = []
 
         for (x0, y0, x1, y1) in boxes:
@@ -491,12 +483,17 @@ def find_target_in_body(working_img, target, deadline):
             if not ocr_res: continue
 
             ocr_res.sort(key=lambda x: x[1], reverse=True)
-            digits, score = ocr_res[0]
+            top_digits, top_score = ocr_res[0]
             boxes_hit += 1
-            box_digits.append((x0, y0, x1, y1, digits, score))
-            log(f"[layer {layer_idx}] box=({x0},{y0},{x1},{y1}) digits='{digits}' score={score:.2f}")
+            box_digits.append((x0, y0, x1, y1, top_digits, top_score))
+            log(f"[layer {layer_idx}] box=({x0},{y0},{x1},{y1}) digits='{top_digits}' score={top_score:.2f}")
 
-            if target in digits:
+            # v4 FIX: cek SEMUA OCR result, bukan cuma top-1
+            found_here = False
+            for digits, score in ocr_res:
+                if target not in digits:
+                    continue
+                # Ditemukan! hitung koordinat pakai projection split
                 crop_np = np.array(layer_canvas[y0:y1, x0:x1])
                 bin_crop = (crop_np.min(axis=2) < 230).astype(np.uint8)
                 sub_boxes = _split_region_digits(bin_crop, len(digits))
@@ -512,14 +509,15 @@ def find_target_in_body(working_img, target, deadline):
                 cand = {"center": (cx, cy), "confidence": score, "method": f"layer{layer_idx}/{split_m}"}
                 if best_match is None or score > best_match["confidence"]:
                     best_match = cand
-                    log(f"  ✓ candidate {target} @ ({cx:.0f},{cy:.0f}) split={split_m}")
+                    log(f"  ✓ candidate {target} @ ({cx:.0f},{cy:.0f}) split={split_m} score={score:.2f}")
+                found_here = True
+                break
 
-        # Gabungkan box 1 digit yang bertetangga (misal '4' + '1' => '41')
+        # Gabungkan box 1 digit bertetangga (kalau belum nemu)
         if best_match is None and len(box_digits) >= 2:
             box_digits_sorted = sorted(box_digits, key=lambda b: (b[0], b[1]))
             for i in range(len(box_digits_sorted) - 1):
                 a = box_digits_sorted[i]; b = box_digits_sorted[i + 1]
-                # bertetangga secara horizontal & y overlap
                 if b[0] - a[2] < 80 and abs(((a[1] + a[3]) / 2) - ((b[1] + b[3]) / 2)) < 60:
                     combined = a[4] + b[4]
                     if target in combined:
