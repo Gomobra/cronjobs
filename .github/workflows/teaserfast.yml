@@ -83,7 +83,7 @@ jobs:
         env:
           TEASERFAST_COOKIE: ${{ secrets.TEASERFAST_COOKIE }}
           MAX_RUNTIME: "19800"          # Level 1B: 5j30m (was 20700)
-          MAX_WAIT_MS: "300000"         # Level 2: cap time_out ke 5 menit
+          MAX_WAIT_MS: "120000"         # Level 2: cap time_out ke 5 menit
         run: python bot.py
 
       # ── Upload debug artifacts kalau gagal ─────────────────
