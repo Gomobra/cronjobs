@@ -100,13 +100,34 @@ async def main():
 
         print("[*] Buka rollercoin.com/game ...")
         try:
+            # Pakai domcontentloaded — networkidle sering nyangkut di SPA
             await page.goto(
                 "https://rollercoin.com/game",
-                wait_until="networkidle",
-                timeout=90_000,
+                wait_until="domcontentloaded",
+                timeout=60_000,
             )
         except Exception as e:
             print(f"[-] Gagal buka: {e}")
+            await browser.close()
+            sys.exit(1)
+
+        # Tunggu aplikasi React render & redirect (kalau belum login)
+        for _ in range(30):
+            if "/sign-in" in page.url:
+                break
+            try:
+                await page.wait_for_load_state("load", timeout=2_000)
+            except Exception:
+                pass
+            await page.wait_for_timeout(1_000)
+
+        # Cek apakah masih di halaman challenge Cloudflare
+        try:
+            title = await page.title()
+        except Exception:
+            title = ""
+        if "Just a moment" in title or "Checking your browser" in title:
+            print(f"[-] Masih kena Cloudflare challenge: {title}")
             await browser.close()
             sys.exit(1)
 
@@ -118,15 +139,15 @@ async def main():
 
         print(f"[+] Login OK. URL: {page.url}")
 
-        # Kasih jeda biar request inisial selesai (token CSRF, dll)
-        await page.wait_for_timeout(3000)
+        # Kasih waktu buat token CSRF / data user ke-load
+        await page.wait_for_timeout(5_000)
 
         if not ENDPOINTS:
             print("[!] Daftar ENDPOINTS masih kosong. Isi dulu dari DevTools.")
         else:
             for name, method, url, payload in ENDPOINTS:
                 await call_endpoint(page, name, method, url, payload)
-                await page.wait_for_timeout(1000)  # jeda antar request
+                await page.wait_for_timeout(1_000)
 
         await browser.close()
         print("[*] Selesai.")
