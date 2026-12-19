@@ -1,0 +1,37 @@
+name: Rollercoin Bot
+
+on:
+  schedule:
+    - cron: '0 */2 * * *'   # tiap 2 jam, ubah sesuai kebutuhan
+  workflow_dispatch: {}      # trigger manual dari tab Actions
+
+jobs:
+  run-rollercoin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15      # biar nggak nyangkut kalau Cloudflare stuck
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python deps
+        run: |
+          cd rollercoin
+          pip install -r requirements.txt
+
+      - name: Install Playwright Chromium
+        run: |
+          cd rollercoin
+          python -m playwright install --with-deps chromium
+
+      - name: Jalankan bot
+        run: |
+          cd rollercoin
+          python bot.py
+        env:
+          TZ: Asia/Jakarta
