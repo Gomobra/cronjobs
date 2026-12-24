@@ -1,111 +1,21 @@
-name: Teaserfast Bot
+name: Bot 24/7
 
 on:
   schedule:
-    # Level 1B: 4× per hari, jeda 6 jam — coverage ~22 jam/hari
-    # 00:00, 06:00, 12:00, 18:00 UTC (07:00, 13:00, 19:00, 01:00 WIB)
-    - cron: '0 */6 * * *'
+    - cron: '0 0 * * *'    # 00:00 UTC
+    - cron: '0 5 * * *'    # 05:00 UTC
+    - cron: '0 10 * * *'   # 10:00 UTC
+    - cron: '0 15 * * *'   # 15:00 UTC
+    - cron: '0 20 * * *'   # 20:00 UTC
   workflow_dispatch:
 
-concurrency:
-  group: teaserfast-bot
-  cancel-in-progress: false
-
 jobs:
-  bot:
+  run:
     runs-on: ubuntu-latest
-    timeout-minutes: 340            # 5j40m — safety cap job (bot stop 5j30m)
-
+    timeout-minutes: 360   # MAX 6 jam di GitHub
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: teaserfast/requirements.txt
-
-      # ── Cache Playwright Chromium (~150MB) ─────────────────
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ hashFiles('teaserfast/requirements.txt') }}
-          restore-keys: |
-            ms-playwright-${{ runner.os }}-
-
-      # ── Cache EasyOCR models (Cyrillic + Latin, ~100MB) ────
-      - name: Cache EasyOCR models
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.EasyOCR
-            ~/.cache/torch
-          key: easyocr-models-${{ runner.os }}-v1
-          restore-keys: |
-            easyocr-models-${{ runner.os }}-
-
-      # ── Cache RapidOCR models ──────────────────────────────
-      - name: Cache RapidOCR models
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/rapidocr
-            ~/.rapidocr
-            ~/.cache/modelscope
-          key: rapidocr-models-${{ runner.os }}-${{ hashFiles('teaserfast/requirements.txt') }}
-          restore-keys: |
-            rapidocr-models-${{ runner.os }}-
-
-      # ── Install Python deps ────────────────────────────────
-      - name: Install Python deps
-        run: pip install -r teaserfast/requirements.txt
-
-      # ── Install Chromium + system libs ─────────────────────
-      - name: Install Chromium + system libs
-        run: playwright install --with-deps chromium
-
-      # ── Pre-download EasyOCR models (no-op kalau cache hit) ─
-      - name: Pre-download EasyOCR models
+      - name: Run bot ~5.5 jam
         run: |
-          python -c "import easyocr; easyocr.Reader(['ru','en'], gpu=False); print('[init] EasyOCR models ready')"
-
-      # ── Pre-warm RapidOCR (no-op kalau cache hit) ──────────
-      - name: Pre-warm RapidOCR
-        run: |
-          python -c "from rapidocr import RapidOCR; RapidOCR(); print('[init] RapidOCR ready')"
-
-      # ── Jalankan bot ───────────────────────────────────────
-      - name: Run bot
-        working-directory: teaserfast
-        env:
-          TEASERFAST_COOKIE: ${{ secrets.TEASERFAST_COOKIE }}
-          MAX_RUNTIME: "19800"          # Level 1B: 5j30m (was 20700)
-          MAX_WAIT_MS: "120000"         # Level 2: cap time_out ke 5 menit
-        run: python bot.py
-
-      # ── Upload debug artifacts kalau gagal ─────────────────
-      - name: Upload debug artifacts (kalau gagal)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-${{ github.run_id }}
-          path: |
-            teaserfast/debug_output/
-            teaserfast/cap_*.jpg
-          retention-days: 3
-          if-no-files-found: ignore
-
-      # ── Upload sample artifacts kalau sukses ───────────────
-      - name: Upload sample artifacts (kalau sukses)
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sample-${{ github.run_id }}
-          path: |
-            teaserfast/debug_output/01_mask_*.jpg
-            teaserfast/cap_*.jpg
-          retention-days: 1
-          if-no-files-found: ignore
+          timeout 5h30m python bot.py || true
