@@ -2,12 +2,12 @@ name: Teaserfast Bot
 
 on:
   schedule:
-    # Level 1C: 5× per hari, jeda 5 jam — coverage ~24j+ dengan overlap
-    # 00:00, 05:00, 10:00, 15:00, 20:00 UTC
-    # (07:00, 12:00, 17:00, 22:00, 03:00 WIB)
-    # Runtime 5j30m → overlap 30m antar-run, dan 1j30m di window 20:00→00:00
-    # (window 00-03 UTC = jam tersibuk GitHub, jadi buffer ekstra di situ pas)
-    - cron: '0 0,5,10,15,20 * * *'
+    # Level 1C: 5× per hari, jeda 5 jam (1 gap 4 jam) — coverage ~27j30m/hari
+    # Moscow Time (MSK, UTC+3, no DST):
+    #   05:00, 10:00, 15:00, 20:00, 01:00 MSK
+    # dalam UTC (yang dipakai cron):
+    #   02:00, 07:00, 12:00, 17:00, 22:00 UTC
+    - cron: '0 2,7,12,17,22 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          persist-credentials: true  # untuk keep-alive commit di step terakhir
+          persist-credentials: true
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -87,13 +87,12 @@ jobs:
         working-directory: teaserfast
         env:
           TEASERFAST_COOKIE: ${{ secrets.TEASERFAST_COOKIE }}
-          MAX_RUNTIME: "19800"          # 5j30m — sama seperti sebelumnya
+          MAX_RUNTIME: "19800"          # 5j30m
           MAX_WAIT_MS: "120000"         # cap time_out 5 menit
+          TZ: Europe/Moscow
         run: python bot.py
 
       # ── Keep-alive: cegah schedule auto-disable setelah 60 hari ──
-      # GitHub mematikan cron repo yang tidak ada commit/aktivitas 60 hari.
-      # Step ini commit timestamp kecil tiap run supaya jadwal tetap aktif.
       - name: Keep-alive commit
         if: always()
         run: |
