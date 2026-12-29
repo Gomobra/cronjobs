@@ -1,1 +1,7 @@
-playwright
+# bot.py -> stdlib Python saja (tanpa paket eksternal)
+# yang di bawah ini cuma buat service solver (chorme/ dan gost/)
+fastapi
+uvicorn
+pydantic
+httpx
+undetected-chromedriver
