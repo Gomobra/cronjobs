@@ -1,0 +1,12 @@
+{
+    "query_file": "query.txt",
+    "user_agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+    "timezone": "Asia/Jakarta",
+    "proxy": null,
+    "solver": {
+        "solve_url": "http://127.0.0.1:8081/solve",
+        "status_url": "http://127.0.0.1:8081/status",
+        "timeout": 480,
+        "poll_interval": 2
+    }
+}
